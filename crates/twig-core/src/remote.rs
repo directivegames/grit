@@ -244,6 +244,10 @@ mod tests {
             &root,
             &["clone", "-q", origin.to_str().unwrap(), b.to_str().unwrap()],
         );
+        // A rebase rewrites commits as the committer, and a CI runner has no
+        // identity of its own.
+        sh(&b, &["config", "user.name", "T"]);
+        sh(&b, &["config", "user.email", "t@x"]);
         fs::write(a.join("f.txt"), "2\n").unwrap();
         sh(&a, &["commit", "-qam", "two"]);
         push(&a).unwrap();
