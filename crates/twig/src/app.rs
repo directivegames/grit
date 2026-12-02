@@ -16,6 +16,7 @@ use twig_core::library::{Added, Entry, Library};
 use twig_core::repo::{self, Worktree};
 
 use crate::repo_view::RepoView;
+use crate::updater::Updater;
 
 /// What a row in the left pane stands for.
 #[derive(Clone)]
@@ -45,6 +46,8 @@ pub struct TwigApp {
     /// One view per work folder opened so far, so going back to a repo is instant.
     views: HashMap<PathBuf, Entity<RepoView>>,
     status: Option<SharedString>,
+    /// The update offer, shown in the status bar.
+    updater: Entity<Updater>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -60,7 +63,9 @@ impl TwigApp {
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
         };
         let tree = cx.new(|cx| TreeState::new(cx));
+        let updater = cx.new(Updater::new);
         let subscriptions = vec![
+            cx.observe(&updater, |_, _, cx| cx.notify()),
             // Coming back to twig after working elsewhere: read the local changes again.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -82,6 +87,7 @@ impl TwigApp {
             selected: None,
             views: HashMap::new(),
             status,
+            updater,
             _subscriptions: subscriptions,
         };
         this.rebuild_tree(cx);
@@ -515,6 +521,8 @@ impl Render for TwigApp {
         let detail = self.render_detail(cx);
         let theme = cx.theme();
         let status = self.status.clone();
+        let updater = self.updater.clone();
+        let show_bar = status.is_some() || updater.read(cx).is_visible();
         v_flex()
             .size_full()
             .bg(theme.background)
@@ -538,17 +546,25 @@ impl Render for TwigApp {
                         .child(resizable_panel().child(detail)),
                 ),
             )
-            .when_some(status, |el, status| {
+            .when(show_bar, |el| {
                 el.child(
-                    div()
+                    h_flex()
                         .flex_none()
+                        .gap_3()
                         .px_3()
                         .py_1()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
                         .border_t_1()
                         .border_color(theme.border)
-                        .child(status),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.muted_foreground)
+                                .children(status),
+                        )
+                        .child(updater),
                 )
             })
     }

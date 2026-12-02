@@ -1,15 +1,54 @@
 //! twig: a git GUI that shows every tracked repo and the selected one side by side.
 
+// A release build is a GUI program: no console window on Windows. Output
+// still reaches a pipe or file the caller redirects, as for `--version`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod changes_panel;
 mod commit_panel;
 mod diff_view;
 mod graph_view;
 mod repo_view;
+mod updater;
 
 use gpui_kit::*;
 
+const USAGE: &str = "Usage: twig [<folder>...]
+
+Opens twig. Each folder is added like a dropped one: a repo, a linked
+worktree (adds its repo), or a folder that is scanned for repos.
+
+  -V, --version  print the version
+  --update       install the latest release, if newer, and exit
+  -h, --help     print this help
+
+TWIG_LIBRARY names the repo list file to use instead of the default.";
+
 fn main() {
+    if let Some(arg) = std::env::args().nth(1) {
+        if arg.starts_with('-') {
+            attach_console();
+        }
+        match arg.as_str() {
+            "-V" | "--version" => {
+                println!("twig {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--update" => {
+                if let Err(err) = twig_core::update::update_cli() {
+                    eprintln!("twig: {err}");
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return;
+            }
+            _ => {}
+        }
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -28,4 +67,26 @@ fn main() {
             })
             .expect("cannot open the twig window");
         });
+}
+
+/// Release builds have no console of their own. In a command-line mode,
+/// write to the console of the terminal that started the program, if any
+/// (output that is redirected to a file or pipe is left alone).
+fn attach_console() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        unsafe extern "system" {
+            fn GetStdHandle(which: u32) -> isize;
+            fn AttachConsole(process: u32) -> i32;
+        }
+        const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        // SAFETY: plain Win32 calls with constant arguments.
+        unsafe {
+            let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+            if handle == 0 || handle == -1 {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+            }
+        }
+    }
 }

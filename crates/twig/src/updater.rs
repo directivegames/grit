@@ -1,0 +1,203 @@
+//! The update offer in the status bar. A release build asks GitHub for the
+//! latest release when it starts; a newer one is offered, downloaded on
+//! request, and installed by a restart.
+
+use futures::StreamExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_kit::*;
+use twig_core::update::github::Release;
+use twig_core::update::install::{self, Install};
+use twig_core::update::{self, check_now, current_version, download_and_install};
+
+enum State {
+    Idle,
+    Checking,
+    Available(Release),
+    Downloading {
+        release: Release,
+        done: u64,
+        total: u64,
+    },
+    /// Downloaded (Windows) or installed (macOS); a restart runs it.
+    Ready(Release),
+    Failed(SharedString),
+}
+
+pub struct Updater {
+    state: State,
+    /// The installed copy an update replaces, or why this one cannot update.
+    target: Result<Install, String>,
+    _task: Option<Task<()>>,
+}
+
+enum Progress {
+    Bytes(u64, u64),
+    Done(Result<(), String>),
+}
+
+impl Updater {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let target = install::locate();
+        if let Ok(target) = &target {
+            install::cleanup(target);
+        }
+        let mut this = Self {
+            state: State::Idle,
+            target,
+            _task: None,
+        };
+        // Development builds don't check, unless asked to for testing.
+        if !cfg!(debug_assertions) || std::env::var_os("TWIG_CHECK_UPDATES").is_some() {
+            this.check(cx);
+        }
+        this
+    }
+
+    /// Whether there is anything to show.
+    pub fn is_visible(&self) -> bool {
+        !matches!(self.state, State::Idle)
+    }
+
+    /// Asks GitHub in the background. A failure or no newer release stays
+    /// quiet: no network is normal.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        self.state = State::Checking;
+        let task = cx.background_spawn(async move { check_now(&current_version()) });
+        self._task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.state = match result {
+                    Ok(Some(release)) => State::Available(release),
+                    Ok(None) | Err(_) => State::Idle,
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Downloads and installs the offered release on its own thread.
+    fn install(&mut self, cx: &mut Context<Self>) {
+        let State::Available(release) = &self.state else {
+            return;
+        };
+        let Ok(target) = self.target.clone() else {
+            return;
+        };
+        let release = release.clone();
+        self.state = State::Downloading {
+            release: release.clone(),
+            done: 0,
+            total: release.asset.size,
+        };
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let thread_release = release.clone();
+        std::thread::spawn(move || {
+            let result = download_and_install(&thread_release, &target, |done, total| {
+                let _ = tx.unbounded_send(Progress::Bytes(done, total));
+            });
+            let _ = tx.unbounded_send(Progress::Done(result));
+        });
+        self._task = Some(cx.spawn(async move |this, cx| {
+            while let Some(message) = rx.next().await {
+                let alive = this.update(cx, |this, cx| {
+                    this.state = match message {
+                        Progress::Bytes(done, total) => State::Downloading {
+                            release: release.clone(),
+                            done,
+                            total,
+                        },
+                        Progress::Done(Ok(())) => State::Ready(release.clone()),
+                        Progress::Done(Err(err)) => State::Failed(err.into()),
+                    };
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    /// Starts the new version and quits this one.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        let (State::Ready(release), Ok(target)) = (&self.state, &self.target) else {
+            return;
+        };
+        match install::relaunch(target, &release.version.to_string()) {
+            Ok(()) => cx.quit(),
+            Err(err) => {
+                self.state = State::Failed(err.into());
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl Render for Updater {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let row = h_flex().gap_2().text_xs();
+        match &self.state {
+            State::Idle => row,
+            State::Checking => row
+                .text_color(theme.muted_foreground)
+                .child("Checking for updates…"),
+            State::Available(release) => {
+                let row = row.child(format!("twig {} is available", release.version));
+                match &self.target {
+                    Ok(_) => row.child(
+                        Button::new("update-install")
+                            .label("Update")
+                            .primary()
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                    ),
+                    // A development build or a bare exe: only the release page.
+                    Err(why) => {
+                        let url = release.page_url.clone();
+                        row.child(
+                            Button::new("update-page")
+                                .label("Release page")
+                                .ghost()
+                                .xsmall()
+                                .tooltip(why.clone())
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                    }
+                }
+            }
+            State::Downloading {
+                release,
+                done,
+                total,
+            } => {
+                let pct = (done * 100).checked_div(*total).unwrap_or(0);
+                row.text_color(theme.muted_foreground)
+                    .child(format!("Downloading twig {}… {pct}%", release.version))
+            }
+            State::Ready(release) => row
+                .child(format!("twig {} is ready", release.version))
+                .child(
+                    Button::new("update-restart")
+                        .label("Restart to update")
+                        .primary()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
+                ),
+            State::Failed(err) => row
+                .text_color(theme.danger)
+                .child(format!("Update failed: {err}"))
+                .child({
+                    let url = format!("https://github.com/{}/releases/latest", update::repo());
+                    Button::new("update-page")
+                        .label("Release page")
+                        .ghost()
+                        .xsmall()
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                }),
+        }
+    }
+}

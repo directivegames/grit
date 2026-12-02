@@ -36,6 +36,9 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Commit and amend from the Changes tab (Ctrl+Enter commits). Writes go through the git CLI, so hooks and signing run as they do in a terminal. The history reloads after a commit | `crates/twig-core/src/status.rs`, `crates/twig/src/changes_panel.rs` |
 | The selected repo's status is read again when the window comes back to the front. The header shows the branch, ahead and behind | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs` |
 | App icon, embedded in the Windows executable | `crates/twig/resources/`, `crates/twig/build.rs` |
+| Packages: Windows setup exe (Inno Setup, just me or all users) and macOS universal disk image, built by `cargo xtask dist` | `xtask/`, `platform/` |
+| CI on Windows and macOS (format, clippy, tests); releases from `v*` tags with smoke tests | `.github/workflows/` |
+| Updates from GitHub releases: checked at start, offered in the status bar, installed by a restart; `--update` on the command line | `crates/twig-core/src/update/`, `crates/twig/src/updater.rs` |
 
 ## Not done yet
 
@@ -46,3 +49,5 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 - Branches, remotes, tags and stashes per repo.
 - Fetch, pull and push.
 - Refreshing when a repo changes on disk while the window stays in front.
+- Code signing (Windows Authenticode, macOS Developer ID and notarization).
+- A menu or setting to check for updates on request or turn the check off.

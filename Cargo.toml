@@ -1,15 +1,23 @@
 [workspace]
 resolver = "3"
-members = ["crates/twig-core", "crates/twig"]
+members = ["crates/twig-core", "crates/twig", "xtask"]
+# `cargo build` without -p builds the app, not the packaging tool.
+default-members = ["crates/twig-core", "crates/twig"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+repository = "https://github.com/haowang1013/twig"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
 gix = "0.91.0"
 twig-core = { path = "crates/twig-core" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
