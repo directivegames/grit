@@ -2,86 +2,120 @@
 
 # grit
 
-A desktop git GUI client in the style of [Fork](https://git-fork.com), written in Rust with [GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com). It keeps every tracked repo and its worktrees on the left and the selected one on the right, so moving between repos is one click. It must stay fast on large repos with Git LFS, submodules and worktrees.
+A fast desktop git client for people who work in many repos and worktrees at once.
 
-Requirements: [docs/requirements.md](docs/requirements.md). Backlog item: B-017.
+grit keeps all your repos, and each repo's worktrees, in a list on the left. The repo you pick opens on the right. Switching repos is one click, and the list stays where it was. It stays fast on large repos with Git LFS, submodules and worktrees.
 
-## Layout
+grit runs on Windows and macOS.
 
-| Crate | What it holds |
+## Install
+
+Download the latest release from the [releases page](https://github.com/directivegames/grit/releases/latest):
+
+- **Windows 10 or 11 (64-bit):** `grit-<version>-windows-x64-setup.exe`. The installer asks whether to install for you only (no administrator rights needed) or for all users.
+- **macOS 11 or later:** `grit-<version>-macos-universal.dmg`. Open it and drag grit.app to Applications.
+
+grit needs [git](https://git-scm.com) on your PATH. On macOS, the Xcode command line tools include it (`xcode-select --install`).
+
+### First start
+
+The builds are not code-signed yet, so your system warns the first time you open grit:
+
+- **Windows:** SmartScreen says it protected your PC. Choose **More info**, then **Run anyway**.
+- **macOS:** macOS says it cannot check the app. Try to open grit.app once, then go to **System Settings › Privacy & Security** and choose **Open Anyway**. Or run this in Terminal:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/grit.app
+  ```
+
+Only do this if you downloaded grit from the releases page above.
+
+## Getting started
+
+Drop folders on the grit window to add repos:
+
+- **A repo:** adds that repo.
+- **A worktree:** adds the repo it belongs to.
+- **Any other folder:** grit looks inside it for repos and adds them as a group named after the folder, keeping the sub-folders they are in. Drop the same folder again to pick up repos added since.
+
+You can also pass folders on the command line, and they are added the same way:
+
+```powershell
+grit D:\code
+```
+
+Type in the filter box above the list to find a repo or worktree by name. Right-click a top-level row and choose **Remove from grit** to stop tracking it. Nothing on disk is deleted.
+
+## What you can do
+
+**Browse history**
+
+- See the commits of all branches, newest first, with a commit graph.
+- Click a commit to see its message, author, parents, the files it changed, and the diff of each file.
+
+**Branches, tags and more**
+
+- The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders.
+- Click a ref to jump to its commit. The filter box searches every section.
+
+**Local changes and committing**
+
+- See unstaged and staged files, and click a file to see its diff.
+- Stage or unstage a file with a double-click or its button, or stage and unstage everything at once.
+- Commit or amend. Your git hooks and commit signing run just as they do in a terminal.
+
+**Working with remotes**
+
+- **Fetch**, **Pull**, **Rebase** (pull with rebase) and **Push** buttons sit in the repo header. Each shows how many commits there are to pull or push.
+- Push sets the upstream branch the first time you push.
+- Other buttons open the repo's folder in Explorer or Finder, open the remote's web page, and show the terminal.
+
+**Built-in terminal**
+
+- Opens your own shell in the repo's folder, under the repo view.
+- Each repo keeps its own shell while grit is running.
+
+grit reads the repo again when you switch back to its window, so changes you made elsewhere show up.
+
+## Keyboard shortcuts
+
+| Keys | What it does |
 | --- | --- |
-| `crates/grit-core` | git and storage: folder scan, tracked repo list, worktrees, history with graph lanes, commit diffs, local status. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging and committing call the `git` CLI, so hooks run. |
-| `crates/grit` | the GPUI app. `resources/` holds the app icon; `build.rs` embeds it in the Windows executable. |
-| `xtask` | packaging: `cargo xtask dist` |
-| `platform/` | the Windows installer script (Inno Setup) and the macOS app bundle script |
-
-## Run
-
-```powershell
-cargo run -p grit
-```
-
-Drop a repo, or a folder of repos, on the window. Paths on the command line are added the same way:
-
-```powershell
-cargo run -p grit -- D:\code
-```
-
-`GRIT_LIBRARY` points grit at another repo list file, for tests. The default is `%APPDATA%\grit\library.json`.
-
-`grit --version` prints the version; `grit --update` installs the latest release if it is newer.
-
-## Test
-
-```powershell
-cargo test -p grit-core
-```
-
-`probe` times the reads grit makes, on real folders:
-
-```powershell
-cargo run --release -p grit-core --example probe -- D:\code D:\code\big-repo
-```
-
-`details` prints what the details panel shows for one commit, and times it:
-
-```powershell
-cargo run --release -p grit-core --example details -- D:\code\big-repo HEAD
-```
-
-Results on 2026-12-02 (Windows, release build):
-
-| Step | Time | Result |
-| --- | --- | --- |
-| Scan `D:\code` | 14–45 ms | 57 repos |
-| Worktrees of the large repo | 6 ms | 5 work folders |
-| History of the large repo, all branches, with graph lanes | 500 ms | 9,526 commits; first 500 after 310 ms, since date order reads the history before the first row; at most 13 lanes |
-| Details of a large repo merge | 15 ms | 128 files, same as `git diff --shortstat` |
-| Diffs of all 128 files in that merge | 640 ms | +13,026 −116, same as git; one file takes a few ms |
-
-## Packages and releases
-
-`cargo xtask dist` builds the installer for the platform it runs on, in `target/dist/`:
-
-- Windows: `grit-<version>-windows-x64-setup.exe`. Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`); `--no-installer` stops after staging `grit.exe`.
-- macOS: `grit-<version>-macos-<arch>.dmg`, from `platform/macos/bundle.sh`. `--universal` builds for Apple silicon and Intel.
-
-GitHub Actions:
-
-- `ci.yml`, on every pull request and push to `master`: `cargo fmt --check`, then clippy with warnings as errors and the tests, on Windows and macOS.
-- `release.yml`, on a `v*` tag (and by hand, or on pull requests that touch packaging): builds both packages and smoke-tests them as a user installs them: `--version`, the app started on the checkout, a self-update to the latest release, and on Windows the uninstaller. For a tag it then publishes a GitHub release with `SHA256SUMS.txt` and the notes from `CHANGELOG.md`.
-
-To release: set `version` in `[workspace.package]` of `Cargo.toml`, add a `## <version> (<date>)` section to `CHANGELOG.md`, then:
-
-```powershell
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-The builds are not code-signed (macOS: ad hoc), so SmartScreen and Gatekeeper warn on first start; the `README.txt` in each package says how to open them anyway.
+| Up, Down, Page Up, Page Down, Home, End | Move through the list you clicked last: repos, refs, commits, a commit's files, or local changes. In a diff, they scroll. |
+| Ctrl+Enter (⌘Enter on macOS) | Commit |
+| Ctrl+` | Show or hide the terminal |
+| Ctrl+Shift+V or Shift+Insert (⌘V on macOS) | Paste in the terminal |
 
 ## Updates
 
-A release build asks GitHub for the latest release when it starts (`crates/grit-core/src/update`, `crates/grit/src/updater.rs`). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts grit again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
+When grit starts, it checks for a newer release. If there is one, an **Update** button appears in the status bar at the bottom. Click it to download the update, then **Restart to update** to install it. Downloads are checked against the release's checksums before they are installed.
 
-The check calls the GitHub API without a token, so it only finds releases of a public repository. `GRIT_CHECK_UPDATES=1` makes a debug build check too, and `GRIT_FAKE_VERSION=0.0.1` makes grit think it is older, to test an update against a real release.
+You can also update from the command line:
+
+```powershell
+grit --update
+```
+
+## Where grit keeps its data
+
+grit remembers your repo list in one file:
+
+- **Windows:** `%APPDATA%\grit\library.json`
+- **macOS:** `~/Library/Application Support/grit/library.json`
+
+grit changes a repo only when you stage, unstage, commit, fetch, pull or push, or run commands in its terminal.
+
+## Not there yet
+
+These are planned but not done:
+
+- **Diffs:** side-by-side view, and diffs against other parents of a merge.
+- **Staging:** single hunks or lines, and discarding changes.
+- **Branches and stashes:** checking out, creating, renaming or deleting branches, and applying or dropping stashes.
+- **Terminal:** selecting text with the mouse.
+- **Refresh:** picking up changes made on disk while grit stays in front.
+- **Signed builds.**
+
+## Building from source
+
+See [docs/development.md](docs/development.md).

@@ -1,0 +1,66 @@
+# AGENTS.md
+
+Notes for coding agents working on grit. Humans: start with [README.md](README.md) (users) and [docs/development.md](docs/development.md) (developers).
+
+grit is a desktop git GUI in the style of Fork, in Rust with GPUI and GPUI Kit. It ships for Windows and macOS. The main platform for development is Windows.
+
+## Where things are
+
+- `crates/grit-core`: git and storage. No UI code and no GPUI dependency; the app uses `grit_core::ObjectId` instead of depending on `gix` itself.
+- `crates/grit`: the GPUI app. `app.rs` is the window (repo tree on the left, a `RepoView` on the right). `repo_view.rs` is one repo in three columns (refs, history with a detail pane under it, local changes), and each panel has its own module.
+- `xtask`, `platform/`, `.github/`: packaging and releases. See [docs/development.md](docs/development.md).
+- [docs/requirements.md](docs/requirements.md): what grit must do, a table of what is done and which files do it, and a list of what is not done yet.
+
+## Commands
+
+Run all three before saying a change is done; CI fails on any of them:
+
+```powershell
+cargo fmt --all
+```
+
+```powershell
+cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+```powershell
+cargo test --workspace --locked
+```
+
+`cargo run -p grit` starts the app. Set `GRIT_LIBRARY` to a temp file so testing does not change the user's own repo list.
+
+## Rules
+
+- **The UI thread never waits on git.** Every git read runs in `cx.background_spawn` (or, for the history walk, its own thread that streams chunks over a channel). Results come back through `cx.spawn` and `this.update`. Keep the returned `Task` in a field when dropping it should cancel the work.
+- **Long lists draw only the rows on screen** (`uniform_list` and similar). Never build one element per commit or file.
+- **Reads use gix; writes use the git CLI.** Staging, committing, fetch, pull and push go through `grit_core::status::git` so the user's hooks, filters (LFS, line endings), signing, credential helpers and config apply. That helper also sets `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, and on Windows `CREATE_NO_WINDOW`. App code uses it rather than `Command::new("git")`; tests may call git directly to set up a repo.
+- **Paths:** compare them without regard to case on Windows, and normalize them with `scan::normalize` (it uses `dunce`, so no `\\?\` prefixes).
+- **Errors:** `anyhow` in grit-core, with `.with_context` naming the path. The UI shows `format!("{err:#}")`.
+- **Panels talk through events.** A panel emits an event (`ChangesEvent`, `RefsEvent`, `TerminalEvent`) and `RepoView` subscribes; panels do not reach into each other.
+
+## Tests
+
+- Tests live next to the code in `#[cfg(test)] mod tests`, mostly in grit-core. UI code is kept thin, so logic that can be tested belongs in grit-core.
+- Tests that need a repo make one in a `tempfile` folder and run real `git`. A test that commits must set `user.name` and `user.email` in that repo; CI runners have no git identity.
+- Name tests after the behaviour they check, as a sentence: `push_sets_upstream_then_fetch_and_pull_bring_it_back`.
+
+## Writing style
+
+Code comments, docs, UI text and commit messages use short, plain sentences.
+
+- Doc comments say what a thing is for and why, not how the code works line by line.
+- UI text names things the way Fork and git do (Fetch, Pull, Push, Stage, Unstage, Amend).
+- Commit messages: one summary line in sentence case with no prefix or trailing period, saying what changed for the user, such as `Fetch, pull, rebase and push buttons in the repo header`.
+
+## Keep the docs current
+
+When a change adds or changes a feature, update in the same change:
+
+- `docs/requirements.md`: add a row to "Done in the first version" with the files that do it, or take the item off "Not done yet".
+- `README.md`, if users would notice: what you can do, shortcuts, or limits. It is written for people who use grit, not people who build it.
+- `docs/development.md`, for build, test, packaging or release changes.
+- `CHANGELOG.md`, when preparing a release. Each release needs a `## <version> (<date>)` section, and the release workflow fails without it.
+
+## History
+
+grit was called twig until 0.1.0. `Library::default_file` copies an old `twig/library.json` to `grit/library.json` once. Keep that until it is clear nobody upgrades from twig.
