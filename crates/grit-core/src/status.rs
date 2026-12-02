@@ -474,8 +474,8 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path();
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
-        git(repo, &["config", "user.name", "Twig Test"], None).unwrap();
-        git(repo, &["config", "user.email", "twig@example.com"], None).unwrap();
+        git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
+        git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
         git(repo, &["config", "core.autocrlf", "false"], None).unwrap();
 
         fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();

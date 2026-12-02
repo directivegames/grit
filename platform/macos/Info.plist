@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- twig.app. bundle.sh replaces @BUNDLE_ID@ and @VERSION@. -->
+<!-- grit.app. bundle.sh replaces @BUNDLE_ID@ and @VERSION@. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>twig</string>
+	<string>grit</string>
 	<key>CFBundleIconFile</key>
-	<string>twig</string>
+	<string>grit</string>
 	<key>CFBundleIdentifier</key>
 	<string>@BUNDLE_ID@</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>twig</string>
+	<string>grit</string>
 	<key>CFBundleDisplayName</key>
-	<string>twig</string>
+	<string>grit</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

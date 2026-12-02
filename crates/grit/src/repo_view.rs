@@ -13,9 +13,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::ObjectId;
-use twig_core::remote;
-use twig_core::repo::{self, CommitRow, RefKind};
+use grit_core::ObjectId;
+use grit_core::remote;
+use grit_core::repo::{self, CommitRow, RefKind};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;

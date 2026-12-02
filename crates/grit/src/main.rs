@@ -1,4 +1,4 @@
-//! twig: a git GUI that shows every tracked repo and the selected one side by side.
+//! grit: a git GUI that shows every tracked repo and the selected one side by side.
 
 // A release build is a GUI program: no console window on Windows. Output
 // still reaches a pipe or file the caller redirects, as for `--version`.
@@ -17,16 +17,16 @@ mod updater;
 
 use gpui_kit::*;
 
-const USAGE: &str = "Usage: twig [<folder>...]
+const USAGE: &str = "Usage: grit [<folder>...]
 
-Opens twig. Each folder is added like a dropped one: a repo, a linked
+Opens grit. Each folder is added like a dropped one: a repo, a linked
 worktree (adds its repo), or a folder that is scanned for repos.
 
   -V, --version  print the version
   --update       install the latest release, if newer, and exit
   -h, --help     print this help
 
-TWIG_LIBRARY names the repo list file to use instead of the default.";
+GRIT_LIBRARY names the repo list file to use instead of the default.";
 
 fn main() {
     if let Some(arg) = std::env::args().nth(1) {
@@ -35,12 +35,12 @@ fn main() {
         }
         match arg.as_str() {
             "-V" | "--version" => {
-                println!("twig {}", env!("CARGO_PKG_VERSION"));
+                println!("grit {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "--update" => {
-                if let Err(err) = twig_core::update::update_cli() {
-                    eprintln!("twig: {err}");
+                if let Err(err) = grit_core::update::update_cli() {
+                    eprintln!("grit: {err}");
                     std::process::exit(1);
                 }
                 return;
@@ -60,15 +60,15 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("twig".into()),
+                    title: Some("grit".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| app::TwigApp::new(window, cx))
+                cx.new(|cx| app::GritApp::new(window, cx))
             })
-            .expect("cannot open the twig window");
+            .expect("cannot open the grit window");
         });
 }
 

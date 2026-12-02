@@ -31,10 +31,10 @@ pub fn repo() -> &'static str {
         .trim_end_matches('/')
 }
 
-/// The running version. `TWIG_FAKE_VERSION` overrides it, to test updating
+/// The running version. `GRIT_FAKE_VERSION` overrides it, to test updating
 /// against a real release.
 pub fn current_version() -> Version {
-    std::env::var("TWIG_FAKE_VERSION")
+    std::env::var("GRIT_FAKE_VERSION")
         .ok()
         .and_then(|v| Version::parse(&v).ok())
         .unwrap_or_else(|| Version::parse(env!("CARGO_PKG_VERSION")).expect("crate version"))
@@ -50,7 +50,7 @@ fn agent() -> ureq::Agent {
         .tls_config(tls)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(300)))
-        .user_agent(concat!("twig/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("grit/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -139,7 +139,7 @@ pub fn download_and_install(
 /// `--update` on the command line: check, and install if newer.
 pub fn update_cli() -> Result<(), String> {
     let current = current_version();
-    println!("twig {current}: checking {} …", repo());
+    println!("grit {current}: checking {} …", repo());
     let Some(release) = check_now(&current)? else {
         println!("Up to date.");
         return Ok(());
@@ -163,7 +163,7 @@ pub fn update_cli() -> Result<(), String> {
         install::start_setup(&release.version.to_string(), all_users, false)?;
         println!("The installer is installing {}.", release.version);
     } else {
-        println!("Installed {}. Start twig again to use it.", release.version);
+        println!("Installed {}. Start grit again to use it.", release.version);
     }
     Ok(())
 }
@@ -174,6 +174,6 @@ mod tests {
 
     #[test]
     fn repo_comes_from_the_manifest() {
-        assert_eq!(repo(), "haowang1013/twig");
+        assert_eq!(repo(), "directivegames/grit");
     }
 }

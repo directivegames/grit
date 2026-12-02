@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds target/macos/twig.app: the app and its icon, signed ad hoc (or with
+# Builds target/macos/grit.app: the app and its icon, signed ad hoc (or with
 # $SIGN_IDENTITY).
 #
 #   platform/macos/bundle.sh [--universal]
@@ -9,7 +9,7 @@
 #              otherwise only for this Mac's architecture.
 #
 # Environment:
-#   BUNDLE_ID      bundle identifier (default io.github.haowang1013.twig)
+#   BUNDLE_ID      bundle identifier (default io.github.directivegames.grit)
 #   SIGN_IDENTITY  codesign identity (default "-": ad hoc, this Mac only)
 #
 # Needs Rust and the Xcode command line tools (codesign, lipo, plutil).
@@ -17,7 +17,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-BUNDLE_ID="${BUNDLE_ID:-io.github.haowang1013.twig}"
+BUNDLE_ID="${BUNDLE_ID:-io.github.directivegames.grit}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
@@ -41,23 +41,23 @@ else
 fi
 
 version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$root/Cargo.toml")"
-app="$root/target/macos/twig.app"
+app="$root/target/macos/grit.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 binaries=()
 for target in "${targets[@]}"; do
     echo "== Rust ($target)"
-    cargo build --manifest-path "$root/Cargo.toml" --release --locked --target "$target" -p twig
-    binaries+=("$root/target/$target/release/twig")
+    cargo build --manifest-path "$root/Cargo.toml" --release --locked --target "$target" -p grit
+    binaries+=("$root/target/$target/release/grit")
 done
 
 echo "== Bundle"
-lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/twig"
+lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/grit"
 sed -e "s/@BUNDLE_ID@/$BUNDLE_ID/g" -e "s/@VERSION@/$version/g" \
     "$here/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
-cp "$root/crates/twig/resources/twig.icns" "$app/Contents/Resources/twig.icns"
+cp "$root/crates/grit/resources/grit.icns" "$app/Contents/Resources/grit.icns"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
 echo "== Sign ($SIGN_IDENTITY)"
@@ -72,4 +72,4 @@ codesign --force --sign "$SIGN_IDENTITY" "${sign_opts[@]}" "$app"
 codesign --verify --strict --deep "$app"
 
 echo
-echo "Built $app ($(lipo -archs "$app/Contents/MacOS/twig"))"
+echo "Built $app ($(lipo -archs "$app/Contents/MacOS/grit"))"

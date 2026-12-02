@@ -1,11 +1,11 @@
 [package]
-name = "twig"
+name = "grit"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
 [dependencies]
 anyhow.workspace = true
-twig-core.workspace = true
+grit-core.workspace = true
 gpui-kit = "0.12.0"
 futures = "0.3.34"
 alacritty_terminal = { version = "0.26.0", default-features = false }

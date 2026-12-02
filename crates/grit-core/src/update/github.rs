@@ -108,9 +108,9 @@ mod tests {
         "tag_name": "v0.2.0", "draft": false, "prerelease": false,
         "html_url": "https://github.com/o/r/releases/tag/v0.2.0",
         "assets": [
-            {"name": "twig-0.2.0-macos-universal.dmg", "size": 19000000,
+            {"name": "grit-0.2.0-macos-universal.dmg", "size": 19000000,
              "browser_download_url": "https://example.test/mac.dmg"},
-            {"name": "twig-0.2.0-windows-x64-setup.exe", "size": 8000000,
+            {"name": "grit-0.2.0-windows-x64-setup.exe", "size": 8000000,
              "browser_download_url": "https://example.test/setup.exe"},
             {"name": "SHA256SUMS.txt", "size": 204,
              "browser_download_url": "https://example.test/sums"}
@@ -127,7 +127,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(r.version, v("0.2.0"));
-        assert_eq!(r.asset.name, "twig-0.2.0-windows-x64-setup.exe");
+        assert_eq!(r.asset.name, "grit-0.2.0-windows-x64-setup.exe");
         assert_eq!(r.asset.size, 8_000_000);
         assert_eq!(r.sums_url, "https://example.test/sums");
         assert!(r.page_url.ends_with("/v0.2.0"));
@@ -167,13 +167,13 @@ mod tests {
 
     #[test]
     fn checksums() {
-        let sums = "6970ea381f12530845a7848d3bb5d1d34cbc1dd8ae891be85c89ef3dbb090d3e  twig-0.1.0-macos-universal.dmg\n\
-                    FC694D7C5CDD6B03C76DD9858AC5B7E3F90C41CCE649C6FF490C530BACBBD809 *twig-0.1.0-windows-x64-setup.exe\n";
+        let sums = "6970ea381f12530845a7848d3bb5d1d34cbc1dd8ae891be85c89ef3dbb090d3e  grit-0.1.0-macos-universal.dmg\n\
+                    FC694D7C5CDD6B03C76DD9858AC5B7E3F90C41CCE649C6FF490C530BACBBD809 *grit-0.1.0-windows-x64-setup.exe\n";
         assert_eq!(
-            checksum_for(sums, "twig-0.1.0-windows-x64-setup.exe").as_deref(),
+            checksum_for(sums, "grit-0.1.0-windows-x64-setup.exe").as_deref(),
             Some("fc694d7c5cdd6b03c76dd9858ac5b7e3f90c41cce649c6ff490c530bacbbd809")
         );
-        assert!(checksum_for(sums, "twig-0.1.0-macos-universal.dmg").is_some());
+        assert!(checksum_for(sums, "grit-0.1.0-macos-universal.dmg").is_some());
         assert_eq!(checksum_for(sums, "other.zip"), None);
         assert_eq!(checksum_for("abc  x.zip", "x.zip"), None);
     }

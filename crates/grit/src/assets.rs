@@ -1,10 +1,10 @@
-//! twig's own icons, then GPUI Kit's.
+//! grit's own icons, then GPUI Kit's.
 
 use std::borrow::Cow;
 
 use gpui_kit::{AssetSource, SharedString};
 
-/// Icons twig draws itself, at the paths GPUI loads them by.
+/// Icons grit draws itself, at the paths GPUI loads them by.
 const OWN: &[(&str, &[u8])] = &[(
     "icons/folder-solid.svg",
     include_bytes!("../assets/icons/folder-solid.svg"),

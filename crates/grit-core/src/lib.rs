@@ -1,4 +1,4 @@
-//! twig's git and storage layer. Knows nothing about the UI.
+//! grit's git and storage layer. Knows nothing about the UI.
 
 pub mod diff;
 pub mod graph;

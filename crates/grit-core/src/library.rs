@@ -50,10 +50,18 @@ pub struct Library {
 }
 
 impl Library {
-    /// The file the library is saved to: `<config dir>/twig/library.json`.
+    /// The file the library is saved to: `<config dir>/grit/library.json`.
+    /// The first time, it is copied from where grit kept it while it was
+    /// called twig, so the repo list survives the rename.
     pub fn default_file() -> Result<PathBuf> {
         let dir = dirs::config_dir().context("no config folder for this user")?;
-        Ok(dir.join("twig").join("library.json"))
+        let file = dir.join("grit").join("library.json");
+        let old = dir.join("twig").join("library.json");
+        if !file.exists() && old.is_file() {
+            let _ = fs::create_dir_all(dir.join("grit"));
+            let _ = fs::copy(&old, &file);
+        }
+        Ok(file)
     }
 
     /// Reads the library from `file`. A missing file is an empty library.

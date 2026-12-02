@@ -1,6 +1,6 @@
 # Checks every pull request (and every push to master): formatting, clippy
 # with warnings as errors, and the tests, on Windows and macOS (the
-# platforms twig ships for). Packaging and the smoke tests live in
+# platforms grit ships for). Packaging and the smoke tests live in
 # release.yml, which also runs on pull requests that touch packaging.
 
 name: CI

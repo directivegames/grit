@@ -1,7 +1,7 @@
 //! Draws one row of the commit graph: lane lines and the commit dot.
 
 use gpui_kit::*;
-use twig_core::graph::{GraphRow, Half};
+use grit_core::graph::{GraphRow, Half};
 
 /// Width of one lane.
 pub const LANE_WIDTH: f32 = 14.;

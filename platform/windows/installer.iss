@@ -1,4 +1,4 @@
-; Windows installer for twig (Inno Setup 6). `cargo xtask dist` compiles it
+; Windows installer for grit (Inno Setup 6). `cargo xtask dist` compiles it
 ; from the staged package folder, after signing the exe:
 ;
 ;   ISCC /DVersion=0.1.0 /DFileVersion=0.1.0 /DSource=<stage folder>
@@ -6,12 +6,12 @@
 ;        platform\windows\installer.iss
 ;
 ; It asks whether to install for the current user (the default, no
-; administrator rights, into %LOCALAPPDATA%\Programs\twig) or for all users
+; administrator rights, into %LOCALAPPDATA%\Programs\grit) or for all users
 ; (Program Files); /CURRENTUSER and /ALLUSERS choose on the command line.
 ; Keep AppId: a new setup finds and replaces the install by it.
 ;
-; twig updates itself by running a newer setup silently with /RELAUNCH=yes
-; (crates/twig-core/src/update/install.rs), which starts it again
+; grit updates itself by running a newer setup silently with /RELAUNCH=yes
+; (crates/grit-core/src/update/install.rs), which starts it again
 ; afterwards.
 
 #ifndef Version
@@ -27,25 +27,25 @@
   #define OutputDir "."
 #endif
 #ifndef OutputName
-  #define OutputName "twig-" + Version + "-windows-x64-setup"
+  #define OutputName "grit-" + Version + "-windows-x64-setup"
 #endif
 
-#define Exe "twig.exe"
+#define Exe "grit.exe"
 
 [Setup]
 AppId={{351F3F1B-F46E-4422-96C7-53A0D42D3C03}
-AppName=twig
+AppName=grit
 AppVersion={#Version}
-AppVerName=twig {#Version}
-AppPublisher=twig
-AppPublisherURL=https://github.com/haowang1013/twig
-AppSupportURL=https://github.com/haowang1013/twig/issues
-AppUpdatesURL=https://github.com/haowang1013/twig/releases
+AppVerName=grit {#Version}
+AppPublisher=grit
+AppPublisherURL=https://github.com/directivegames/grit
+AppSupportURL=https://github.com/directivegames/grit/issues
+AppUpdatesURL=https://github.com/directivegames/grit/releases
 VersionInfoVersion={#FileVersion}
-VersionInfoProductName=twig
-VersionInfoDescription=twig Setup
-DefaultDirName={autopf}\twig
-DefaultGroupName=twig
+VersionInfoProductName=grit
+VersionInfoDescription=grit Setup
+DefaultDirName={autopf}\grit
+DefaultGroupName=grit
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 ; Just me by default; the first page offers all users.
@@ -56,13 +56,13 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
-SetupIconFile=..\..\crates\twig\resources\twig.ico
+SetupIconFile=..\..\crates\grit\resources\grit.ico
 UninstallDisplayIcon={app}\{#Exe}
-UninstallDisplayName=twig
+UninstallDisplayName=grit
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-; Close a running twig before replacing it.
+; Close a running grit before replacing it.
 CloseApplications=yes
 CloseApplicationsFilter={#Exe}
 RestartApplications=no
@@ -75,11 +75,11 @@ Source: "{#Source}\{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\twig"; Filename: "{app}\{#Exe}"
-Name: "{autodesktop}\twig"; Filename: "{app}\{#Exe}"; Tasks: desktopicon
+Name: "{autoprograms}\grit"; Filename: "{app}\{#Exe}"
+Name: "{autodesktop}\grit"; Filename: "{app}\{#Exe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#Exe}"; Description: "Start twig"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#Exe}"; Description: "Start grit"; Flags: postinstall nowait skipifsilent
 ; After an update from the app (silent, /RELAUNCH=yes).
 Filename: "{app}\{#Exe}"; Flags: nowait runasoriginaluser; Check: Relaunch
 

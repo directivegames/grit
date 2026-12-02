@@ -31,11 +31,11 @@ on:
       - .github/scripts/**
       - platform/**
       - xtask/**
-      - crates/twig/build.rs
-      - crates/twig/resources/**
-      - crates/twig/src/main.rs
-      - crates/twig/src/updater.rs
-      - crates/twig-core/src/update/**
+      - crates/grit/build.rs
+      - crates/grit/resources/**
+      - crates/grit/src/main.rs
+      - crates/grit/src/updater.rs
+      - crates/grit-core/src/update/**
       - Cargo.toml
       - Cargo.lock
 
@@ -83,28 +83,28 @@ jobs:
           set -x
           mkdir -p smoke
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          setup=$(ls target/dist/twig-*-windows-*-setup.exe | head -n 1)
+          setup=$(ls target/dist/grit-*-windows-*-setup.exe | head -n 1)
 
           # Just me, silently, as a user would.
           "$setup" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER \
             "/LOG=$(cygpath -w "$PWD/smoke/windows-setup.log")"
-          dir="$(cygpath "$LOCALAPPDATA")/Programs/twig"
+          dir="$(cygpath "$LOCALAPPDATA")/Programs/grit"
           ls -l "$dir"
-          "$dir/twig.exe" --version | tee smoke/windows-version.txt
-          grep -qx "twig $version" smoke/windows-version.txt
+          "$dir/grit.exe" --version | tee smoke/windows-version.txt
+          grep -qx "grit $version" smoke/windows-version.txt
 
           # Start the installed app on this checkout, with a repo list of its
           # own: it must add the repo and still be running.
-          export TWIG_LIBRARY="$(cygpath -w "$PWD/smoke/windows-library.json")"
-          "$dir/twig.exe" "$(cygpath -w "$PWD")" > smoke/windows-stdout.txt 2>&1 &
+          export GRIT_LIBRARY="$(cygpath -w "$PWD/smoke/windows-library.json")"
+          "$dir/grit.exe" "$(cygpath -w "$PWD")" > smoke/windows-stdout.txt 2>&1 &
           for _ in $(seq 60); do
             grep -q '"kind"' smoke/windows-library.json 2>/dev/null && break
             sleep 1
           done
           sleep 5
           powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i = New-Object System.Drawing.Bitmap \$b.Width, \$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location, [System.Drawing.Point]::Empty, \$b.Size); \$i.Save('smoke\windows-screen.png')" || true
-          tasklist | tee smoke/windows-tasks.txt | grep -i twig.exe
-          taskkill /F /IM twig.exe
+          tasklist | tee smoke/windows-tasks.txt | grep -i grit.exe
+          taskkill /F /IM grit.exe
           cat smoke/windows-library.json
           grep -q '"repo"' smoke/windows-library.json
 
@@ -113,17 +113,17 @@ jobs:
           # exe. Skipped until a release is out (and while the repo is
           # private, which looks the same), or when GitHub's rate limit for
           # the runners' shared address refuses.
-          before=$(sha256sum "$dir/twig.exe" | cut -d' ' -f1)
-          if TWIG_FAKE_VERSION=0.0.1 "$dir/twig.exe" --update > smoke/windows-update.txt 2>&1; then
+          before=$(sha256sum "$dir/grit.exe" | cut -d' ' -f1)
+          if GRIT_FAKE_VERSION=0.0.1 "$dir/grit.exe" --update > smoke/windows-update.txt 2>&1; then
             cat smoke/windows-update.txt
             for _ in $(seq 120); do
-              after=$(sha256sum "$dir/twig.exe" 2>/dev/null | cut -d' ' -f1)
+              after=$(sha256sum "$dir/grit.exe" 2>/dev/null | cut -d' ' -f1)
               [ -n "$after" ] && [ "$after" != "$before" ] && break
               sleep 1
             done
             [ "$after" != "$before" ] || { echo "the update did not replace the exe"; exit 1; }
             for _ in $(seq 120); do tasklist | grep -qi -- '-setup' || break; sleep 1; done
-            "$dir/twig.exe" --version
+            "$dir/grit.exe" --version
           elif grep -q "no release has been published yet\|rate limit" smoke/windows-update.txt; then
             echo "::warning::update test skipped: $(cat smoke/windows-update.txt)"
           else
@@ -165,11 +165,11 @@ jobs:
         run: cargo xtask dist --universal
       - name: Check the bundle
         run: |
-          app=target/macos/twig.app
-          lipo -archs "$app/Contents/MacOS/twig"
+          app=target/macos/grit.app
+          lipo -archs "$app/Contents/MacOS/grit"
           codesign --verify --strict --deep --verbose=2 "$app"
           plutil -p "$app/Contents/Info.plist"
-          "$app/Contents/MacOS/twig" --version
+          "$app/Contents/MacOS/grit" --version
       - name: Smoke test (install from the disk image, version, start)
         run: |
           set -x
@@ -177,22 +177,22 @@ jobs:
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
 
           # Install as a user would, from the disk image.
-          dmg=$(ls target/dist/twig-*-macos-*.dmg | head -n 1)
-          hdiutil attach -nobrowse -readonly -mountpoint /tmp/twig-dmg "$dmg"
-          ls -la /tmp/twig-dmg
-          test "$(readlink /tmp/twig-dmg/Applications)" = /Applications
-          test -f /tmp/twig-dmg/README.txt
-          cp -R /tmp/twig-dmg/twig.app /Applications/
-          hdiutil detach /tmp/twig-dmg
-          app=/Applications/twig.app
+          dmg=$(ls target/dist/grit-*-macos-*.dmg | head -n 1)
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/grit-dmg "$dmg"
+          ls -la /tmp/grit-dmg
+          test "$(readlink /tmp/grit-dmg/Applications)" = /Applications
+          test -f /tmp/grit-dmg/README.txt
+          cp -R /tmp/grit-dmg/grit.app /Applications/
+          hdiutil detach /tmp/grit-dmg
+          app=/Applications/grit.app
           codesign --verify --strict --deep "$app"
-          "$app/Contents/MacOS/twig" --version | tee smoke/macos-version.txt
-          grep -qx "twig $version" smoke/macos-version.txt
+          "$app/Contents/MacOS/grit" --version | tee smoke/macos-version.txt
+          grep -qx "grit $version" smoke/macos-version.txt
 
           # Start the installed app on this checkout, with a repo list of its
           # own: it must add the repo and still be running.
-          export TWIG_LIBRARY="$PWD/smoke/macos-library.json"
-          "$app/Contents/MacOS/twig" "$PWD" > smoke/macos-stdout.txt 2>&1 &
+          export GRIT_LIBRARY="$PWD/smoke/macos-library.json"
+          "$app/Contents/MacOS/grit" "$PWD" > smoke/macos-stdout.txt 2>&1 &
           pid=$!
           for _ in $(seq 60); do
             grep -q '"kind"' smoke/macos-library.json 2>/dev/null && break
@@ -208,10 +208,10 @@ jobs:
           # Self-update: pretending to be old, the installed app replaces
           # itself with the latest release's. Skipped until a release is out
           # (and while the repo is private), or on GitHub's rate limit.
-          if TWIG_FAKE_VERSION=0.0.1 "$app/Contents/MacOS/twig" --update > smoke/macos-update.txt 2>&1; then
+          if GRIT_FAKE_VERSION=0.0.1 "$app/Contents/MacOS/grit" --update > smoke/macos-update.txt 2>&1; then
             cat smoke/macos-update.txt
             codesign --verify --strict --deep "$app"
-            "$app/Contents/MacOS/twig" --version
+            "$app/Contents/MacOS/grit" --version
           elif grep -q "no release has been published yet\|rate limit" smoke/macos-update.txt; then
             echo "::warning::update test skipped: $(cat smoke/macos-update.txt)"
           else
@@ -265,17 +265,17 @@ jobs:
 
           ### Downloads
 
-          - **Windows** (x64, Windows 10/11): `twig-@VERSION@-windows-x64-setup.exe`: installs for you only (no administrator rights needed) or for all users, with a Start menu entry and an uninstaller.
-          - **macOS** (Apple silicon and Intel, macOS 11+): `twig-@VERSION@-macos-universal.dmg`: open it and drag `twig.app` to Applications.
+          - **Windows** (x64, Windows 10/11): `grit-@VERSION@-windows-x64-setup.exe`: installs for you only (no administrator rights needed) or for all users, with a Start menu entry and an uninstaller.
+          - **macOS** (Apple silicon and Intel, macOS 11+): `grit-@VERSION@-macos-universal.dmg`: open it and drag `grit.app` to Applications.
 
-          twig needs git on PATH. The builds are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first start. `README.txt` (on the disk image, and in the install folder) explains how to open them anyway. `SHA256SUMS.txt` lists the checksums.
+          grit needs git on PATH. The builds are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first start. `README.txt` (on the disk image, and in the install folder) explains how to open them anyway. `SHA256SUMS.txt` lists the checksums.
           EOF
           # The heredoc is quoted (the Markdown has backticks); fill in the
           # version afterwards.
           sed -i "s/@VERSION@/${TAG#v}/g" notes.md
           gh release create "$TAG" dist/*.exe dist/*.dmg dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --title "twig ${TAG#v}" \
+            --title "grit ${TAG#v}" \
             --notes-file notes.md \
             --generate-notes \
             "${prerelease[@]}"

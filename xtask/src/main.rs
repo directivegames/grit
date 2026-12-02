@@ -13,7 +13,7 @@ Usage:
   cargo xtask dist [--universal] [--no-installer]
       Build the release installer for this platform in target/dist/ from the
       files staged in target/dist/<name>/:
-      Windows: twig.exe; macOS: twig.app (via platform/macos/bundle.sh;
+      Windows: grit.exe; macOS: grit.app (via platform/macos/bundle.sh;
       --universal for Apple silicon + Intel). Both with README.txt.
       The installer: Windows <name>-setup.exe (Inno Setup 6,
       platform/windows/installer.iss), macOS <name>.dmg (hdiutil).
@@ -22,7 +22,7 @@ Usage:
 Environment (dist):
   ISCC             Windows: path of Inno Setup's ISCC.exe (default: found in
                    the usual install folders or on PATH)
-  TWIG_SIGN        Windows: command that signs one file, run on twig.exe and
+  GRIT_SIGN        Windows: command that signs one file, run on grit.exe and
                    on the installer with the file appended, e.g.
                    signtool sign /fd SHA256 /sha1 <thumbprint> /tr <url> /td SHA256
   SIGN_IDENTITY    macOS: codesign identity (default ad hoc), see bundle.sh";
@@ -99,7 +99,7 @@ fn dist(args: &[String]) -> Result<(), String> {
     };
     std::fs::write(stage.join("README.txt"), text).map_err(|e| format!("README.txt: {e}"))?;
     if cfg!(windows) {
-        sign_windows(&stage.join("twig.exe"))?;
+        sign_windows(&stage.join("grit.exe"))?;
     }
     list_stage(&stage)?;
 
@@ -161,8 +161,8 @@ fn file_name(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("no file name in {}", path.display()))
 }
 
-/// Release build of twig.exe, in its own target folder so a running
-/// `target/release/twig.exe` does not block it.
+/// Release build of grit.exe, in its own target folder so a running
+/// `target/release/grit.exe` does not block it.
 fn build_windows(root: &Path, version: &str) -> Result<Build, String> {
     let target_dir = root.join("target").join("dist").join("build");
     run(Command::new(cargo()).current_dir(root).args([
@@ -170,7 +170,7 @@ fn build_windows(root: &Path, version: &str) -> Result<Build, String> {
         "--release",
         "--locked",
         "-p",
-        "twig",
+        "grit",
         "--target-dir",
         &target_dir.to_string_lossy(),
     ]))?;
@@ -180,15 +180,15 @@ fn build_windows(root: &Path, version: &str) -> Result<Build, String> {
         other => other,
     };
     Ok(Build {
-        name: format!("twig-{version}-windows-{arch}"),
+        name: format!("grit-{version}-windows-{arch}"),
         files: vec![(
-            target_dir.join("release").join("twig.exe"),
-            PathBuf::from("twig.exe"),
+            target_dir.join("release").join("grit.exe"),
+            PathBuf::from("grit.exe"),
         )],
     })
 }
 
-/// twig.app from platform/macos/bundle.sh.
+/// grit.app from platform/macos/bundle.sh.
 fn build_macos(root: &Path, version: &str, universal: bool) -> Result<Build, String> {
     let mut cmd = Command::new(root.join("platform/macos/bundle.sh"));
     if universal {
@@ -203,21 +203,21 @@ fn build_macos(root: &Path, version: &str, universal: bool) -> Result<Build, Str
         "x86_64"
     };
     Ok(Build {
-        name: format!("twig-{version}-macos-{arch}"),
+        name: format!("grit-{version}-macos-{arch}"),
         files: vec![(
-            root.join("target/macos/twig.app"),
-            PathBuf::from("twig.app"),
+            root.join("target/macos/grit.app"),
+            PathBuf::from("grit.app"),
         )],
     })
 }
 
-/// Runs `$TWIG_SIGN <file>`, if set.
+/// Runs `$GRIT_SIGN <file>`, if set.
 fn sign_windows(file: &Path) -> Result<(), String> {
-    let Ok(sign) = std::env::var("TWIG_SIGN") else {
+    let Ok(sign) = std::env::var("GRIT_SIGN") else {
         return Ok(());
     };
     let mut parts = sign.split_whitespace();
-    let program = parts.next().ok_or("TWIG_SIGN is empty")?;
+    let program = parts.next().ok_or("GRIT_SIGN is empty")?;
     run(Command::new(program).args(parts).arg(file))
 }
 
@@ -283,7 +283,7 @@ fn macos_dmg(version: &str, stage: &Path, dist: &Path) -> Result<PathBuf, String
     let dmg = dist.join(format!("{name}.dmg"));
     run(Command::new("hdiutil")
         .args(["create", "-volname"])
-        .arg(format!("twig {version}"))
+        .arg(format!("grit {version}"))
         .arg("-srcfolder")
         .arg(&folder)
         .args(["-fs", "HFS+", "-format", "UDZO", "-ov"])

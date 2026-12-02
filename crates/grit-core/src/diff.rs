@@ -410,7 +410,7 @@ mod tests {
         let Ok(repo) = gix::discover(repo_path) else {
             return;
         };
-        let Ok(id) = repo.rev_parse_single("8cc3071") else {
+        let Ok(id) = repo.rev_parse_single("3a2881d") else {
             return;
         };
         let root = repo.workdir().unwrap().to_path_buf();
@@ -418,6 +418,7 @@ mod tests {
         assert_eq!(details.parents.len(), 1);
         assert!(details.message.starts_with("Two-pane app"));
         // `git show -M` calls this an add and a delete, not a rename: the file was rewritten.
+        // The crate was still called twig-core then.
         let kind_of = |path: &str| {
             details
                 .files

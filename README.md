@@ -1,6 +1,6 @@
-<img src="crates/twig/resources/twig.png" width="96" alt="twig icon">
+<img src="crates/grit/resources/grit.png" width="96" alt="grit icon">
 
-# twig
+# grit
 
 A desktop git GUI client in the style of [Fork](https://git-fork.com), written in Rust with [GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com). It keeps every tracked repo and its worktrees on the left and the selected one on the right, so moving between repos is one click. It must stay fast on large repos with Git LFS, submodules and worktrees.
 
@@ -10,43 +10,43 @@ Requirements: [docs/requirements.md](docs/requirements.md). Backlog item: B-017.
 
 | Crate | What it holds |
 | --- | --- |
-| `crates/twig-core` | git and storage: folder scan, tracked repo list, worktrees, history with graph lanes, commit diffs, local status. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging and committing call the `git` CLI, so hooks run. |
-| `crates/twig` | the GPUI app. `resources/` holds the app icon; `build.rs` embeds it in the Windows executable. |
+| `crates/grit-core` | git and storage: folder scan, tracked repo list, worktrees, history with graph lanes, commit diffs, local status. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging and committing call the `git` CLI, so hooks run. |
+| `crates/grit` | the GPUI app. `resources/` holds the app icon; `build.rs` embeds it in the Windows executable. |
 | `xtask` | packaging: `cargo xtask dist` |
 | `platform/` | the Windows installer script (Inno Setup) and the macOS app bundle script |
 
 ## Run
 
 ```powershell
-cargo run -p twig
+cargo run -p grit
 ```
 
 Drop a repo, or a folder of repos, on the window. Paths on the command line are added the same way:
 
 ```powershell
-cargo run -p twig -- D:\code
+cargo run -p grit -- D:\code
 ```
 
-`TWIG_LIBRARY` points twig at another repo list file, for tests. The default is `%APPDATA%\twig\library.json`.
+`GRIT_LIBRARY` points grit at another repo list file, for tests. The default is `%APPDATA%\grit\library.json`.
 
-`twig --version` prints the version; `twig --update` installs the latest release if it is newer.
+`grit --version` prints the version; `grit --update` installs the latest release if it is newer.
 
 ## Test
 
 ```powershell
-cargo test -p twig-core
+cargo test -p grit-core
 ```
 
-`probe` times the reads twig makes, on real folders:
+`probe` times the reads grit makes, on real folders:
 
 ```powershell
-cargo run --release -p twig-core --example probe -- D:\code D:\code\big-repo
+cargo run --release -p grit-core --example probe -- D:\code D:\code\big-repo
 ```
 
 `details` prints what the details panel shows for one commit, and times it:
 
 ```powershell
-cargo run --release -p twig-core --example details -- D:\code\big-repo HEAD
+cargo run --release -p grit-core --example details -- D:\code\big-repo HEAD
 ```
 
 Results on 2026-12-02 (Windows, release build):
@@ -63,8 +63,8 @@ Results on 2026-12-02 (Windows, release build):
 
 `cargo xtask dist` builds the installer for the platform it runs on, in `target/dist/`:
 
-- Windows: `twig-<version>-windows-x64-setup.exe`. Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`); `--no-installer` stops after staging `twig.exe`.
-- macOS: `twig-<version>-macos-<arch>.dmg`, from `platform/macos/bundle.sh`. `--universal` builds for Apple silicon and Intel.
+- Windows: `grit-<version>-windows-x64-setup.exe`. Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`); `--no-installer` stops after staging `grit.exe`.
+- macOS: `grit-<version>-macos-<arch>.dmg`, from `platform/macos/bundle.sh`. `--universal` builds for Apple silicon and Intel.
 
 GitHub Actions:
 
@@ -82,6 +82,6 @@ The builds are not code-signed (macOS: ad hoc), so SmartScreen and Gatekeeper wa
 
 ## Updates
 
-A release build asks GitHub for the latest release when it starts (`crates/twig-core/src/update`, `crates/twig/src/updater.rs`). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts twig again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
+A release build asks GitHub for the latest release when it starts (`crates/grit-core/src/update`, `crates/grit/src/updater.rs`). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts grit again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
 
-The check calls the GitHub API without a token, so it only finds releases of a public repository. `TWIG_CHECK_UPDATES=1` makes a debug build check too, and `TWIG_FAKE_VERSION=0.0.1` makes twig think it is older, to test an update against a real release.
+The check calls the GitHub API without a token, so it only finds releases of a public repository. `GRIT_CHECK_UPDATES=1` makes a debug build check too, and `GRIT_FAKE_VERSION=0.0.1` makes grit think it is older, to test an update against a real release.

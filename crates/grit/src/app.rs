@@ -13,8 +13,8 @@ use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::library::{Added, Entry, Library};
-use twig_core::repo::{self, Worktree};
+use grit_core::library::{Added, Entry, Library};
+use grit_core::repo::{self, Worktree};
 
 use crate::repo_view::RepoView;
 use crate::updater::Updater;
@@ -33,7 +33,7 @@ enum Node {
     },
 }
 
-pub struct TwigApp {
+pub struct GritApp {
     library: Library,
     library_file: PathBuf,
     /// Worktrees per tracked repo, filled in the background.
@@ -55,13 +55,13 @@ pub struct TwigApp {
     _subscriptions: Vec<Subscription>,
 }
 
-impl TwigApp {
+impl GritApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // TWIG_LIBRARY points twig at another repo list, for tests.
-        let library_file = std::env::var_os("TWIG_LIBRARY")
+        // GRIT_LIBRARY points grit at another repo list, for tests.
+        let library_file = std::env::var_os("GRIT_LIBRARY")
             .map(PathBuf::from)
             .or_else(|| Library::default_file().ok())
-            .unwrap_or_else(|| PathBuf::from("twig-library.json"));
+            .unwrap_or_else(|| PathBuf::from("grit-library.json"));
         let (library, status) = match Library::load(&library_file) {
             Ok(library) => (library, None),
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
@@ -71,7 +71,7 @@ impl TwigApp {
         let updater = cx.new(Updater::new);
         let subscriptions = vec![
             cx.observe(&updater, |_, _, cx| cx.notify()),
-            // Coming back to twig after working elsewhere: read the local changes again.
+            // Coming back to grit after working elsewhere: read the local changes again.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh_selected(cx);
@@ -352,7 +352,7 @@ impl TwigApp {
 
         // A folder whose name matches keeps everything in it.
         fn build(
-            app: &TwigApp,
+            app: &GritApp,
             id: SharedString,
             label: String,
             dir: Dir,
@@ -547,7 +547,7 @@ impl TwigApp {
             let app = app.clone();
             let _ = cx;
             menu.item(
-                PopupMenuItem::new("Remove from twig").on_click(move |_, _, cx| {
+                PopupMenuItem::new("Remove from grit").on_click(move |_, _, cx| {
                     let _ = app.update(cx, |app, cx| app.remove_entry(&path, cx));
                 }),
             )
@@ -583,7 +583,7 @@ impl TwigApp {
     }
 }
 
-impl Render for TwigApp {
+impl Render for GritApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.render_sidebar(cx);
         let detail = self.render_detail(cx);

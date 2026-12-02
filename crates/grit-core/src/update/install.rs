@@ -5,7 +5,7 @@
 //!   place update themselves: the downloaded setup runs silently in the same
 //!   mode (just me, or all users, which asks for administrator rights) after
 //!   the app quits, and with `/RELAUNCH=yes` starts the app again.
-//! - macOS: the release's disk image. It is mounted, `twig.app` is copied
+//! - macOS: the release's disk image. It is mounted, `grit.app` is copied
 //!   next to the running bundle with `ditto`, and the running bundle is
 //!   renamed aside and replaced in one rename; the old bundle is deleted on
 //!   the next start. Any failure puts it back.
@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 /// The installed copy that an update replaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Install {
-    /// Windows: the folder the installer put `twig.exe` in, and whether it
+    /// Windows: the folder the installer put `grit.exe` in, and whether it
     /// installed for all users.
     Setup { dir: PathBuf, all_users: bool },
     /// macOS: the `.app` bundle.
@@ -30,8 +30,8 @@ pub enum Install {
 const UNINSTALLER: &str = "unins000.exe";
 
 /// Next to the bundle while it is being replaced (macOS).
-const STAGING: &str = ".twig-update";
-const OLD_BUNDLE: &str = ".twig-old.app";
+const STAGING: &str = ".grit-update";
+const OLD_BUNDLE: &str = ".grit-old.app";
 
 /// Finds the installed copy this process runs from. An error says why it
 /// cannot update itself (a development build, a bare exe).
@@ -52,7 +52,7 @@ fn locate_from(
     installed: impl Fn(&Path) -> bool,
 ) -> Result<Install, String> {
     if cfg!(target_os = "macos") {
-        // …/twig.app/Contents/MacOS/twig
+        // …/grit.app/Contents/MacOS/grit
         let bundle = exe
             .parent()
             .and_then(Path::parent)
@@ -93,7 +93,7 @@ pub fn verify(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
 
 /// Where the downloaded setup for `version` waits for the restart.
 fn setup_path(version: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("twig-{version}-setup.exe"))
+    std::env::temp_dir().join(format!("grit-{version}-setup.exe"))
 }
 
 /// Installs the release `version` from its downloaded installer: on
@@ -120,7 +120,7 @@ pub fn cleanup(target: &Install) {
                 .flatten()
             {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("twig-") && name.ends_with("-setup.exe") {
+                if name.starts_with("grit-") && name.ends_with("-setup.exe") {
                     let _ = fs::remove_file(entry.path());
                 }
             }
@@ -195,7 +195,7 @@ fn install_bundle(bundle: &Path, dmg: &[u8]) -> Result<(), String> {
         let _ = fs::remove_dir_all(&staging);
         e
     };
-    let scratch = std::env::temp_dir().join(format!("twig-update-{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("grit-update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     let mount = scratch.join("mount");
     fs::create_dir_all(&mount).map_err(|e| fail(format!("{}: {e}", scratch.display())))?;
@@ -214,8 +214,8 @@ fn install_bundle(bundle: &Path, dmg: &[u8]) -> Result<(), String> {
             .arg(&image))?;
         // ditto keeps permissions, symbolic links and the code signature.
         let copied = run(Command::new("ditto")
-            .arg(mount.join("twig.app"))
-            .arg(staging.join("twig.app")));
+            .arg(mount.join("grit.app"))
+            .arg(staging.join("grit.app")));
         if run(Command::new("hdiutil").arg("detach").arg(&mount)).is_err() {
             let _ = run(Command::new("hdiutil")
                 .args(["detach", "-force"])
@@ -226,9 +226,9 @@ fn install_bundle(bundle: &Path, dmg: &[u8]) -> Result<(), String> {
     let _ = fs::remove_dir_all(&scratch);
     result.map_err(fail)?;
 
-    let new_app = staging.join("twig.app");
+    let new_app = staging.join("grit.app");
     if !new_app.join("Contents/Info.plist").is_file() {
-        return Err(fail("the disk image has no twig.app".into()));
+        return Err(fail("the disk image has no grit.app".into()));
     }
     let old = parent.join(OLD_BUNDLE);
     let _ = fs::remove_dir_all(&old);
@@ -294,15 +294,15 @@ mod tests {
     #[test]
     fn locating() {
         if cfg!(target_os = "macos") {
-            let exe = Path::new("/Applications/twig.app/Contents/MacOS/twig");
+            let exe = Path::new("/Applications/grit.app/Contents/MacOS/grit");
             assert_eq!(
                 locate_from(exe, None, |_| false),
-                Ok(Install::Bundle("/Applications/twig.app".into()))
+                Ok(Install::Bundle("/Applications/grit.app".into()))
             );
-            assert!(locate_from(Path::new("/usr/local/bin/twig"), None, |_| false).is_err());
+            assert!(locate_from(Path::new("/usr/local/bin/grit"), None, |_| false).is_err());
         } else if cfg!(windows) {
             let local = Path::new(r"C:\Users\me\AppData\Local");
-            let mine = Path::new(r"C:\Users\Me\AppData\Local\Programs\twig\twig.exe");
+            let mine = Path::new(r"C:\Users\Me\AppData\Local\Programs\grit\grit.exe");
             assert!(
                 locate_from(mine, Some(local), |_| false)
                     .unwrap_err()
@@ -311,15 +311,15 @@ mod tests {
             assert_eq!(
                 locate_from(mine, Some(local), |_| true),
                 Ok(Install::Setup {
-                    dir: r"C:\Users\Me\AppData\Local\Programs\twig".into(),
+                    dir: r"C:\Users\Me\AppData\Local\Programs\grit".into(),
                     all_users: false
                 })
             );
-            let everyone = Path::new(r"C:\Program Files\twig\twig.exe");
+            let everyone = Path::new(r"C:\Program Files\grit\grit.exe");
             assert_eq!(
                 locate_from(everyone, Some(local), |_| true),
                 Ok(Install::Setup {
-                    dir: r"C:\Program Files\twig".into(),
+                    dir: r"C:\Program Files\grit".into(),
                     all_users: true
                 })
             );
@@ -348,24 +348,24 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
-        let bundle = dir.join("twig.app");
+        let bundle = dir.join("grit.app");
         fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
         fs::write(bundle.join("Contents/Info.plist"), b"old").unwrap();
-        fs::write(bundle.join("Contents/MacOS/twig"), b"old bin").unwrap();
+        fs::write(bundle.join("Contents/MacOS/grit"), b"old bin").unwrap();
 
         let content = dir.join("image");
-        let new_app = content.join("twig.app/Contents/MacOS");
+        let new_app = content.join("grit.app/Contents/MacOS");
         fs::create_dir_all(&new_app).unwrap();
-        fs::write(content.join("twig.app/Contents/Info.plist"), b"new").unwrap();
-        fs::write(new_app.join("twig"), b"new bin").unwrap();
-        fs::set_permissions(new_app.join("twig"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(content.join("grit.app/Contents/Info.plist"), b"new").unwrap();
+        fs::write(new_app.join("grit"), b"new bin").unwrap();
+        fs::set_permissions(new_app.join("grit"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(content.join("README.txt"), b"readme").unwrap();
         let dmg = dir.join("test.dmg");
         run(Command::new("hdiutil")
             .args([
                 "create",
                 "-volname",
-                "twig test",
+                "grit test",
                 "-fs",
                 "HFS+",
                 "-format",
@@ -384,7 +384,7 @@ mod tests {
         );
 
         install(&target, "9.9.9", &fs::read(&dmg).unwrap()).unwrap();
-        let bin = bundle.join("Contents/MacOS/twig");
+        let bin = bundle.join("Contents/MacOS/grit");
         assert_eq!(fs::read(&bin).unwrap(), b"new bin");
         let mode = fs::metadata(&bin).unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111, "executable bit");

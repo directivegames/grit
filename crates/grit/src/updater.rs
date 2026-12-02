@@ -6,9 +6,9 @@ use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::*;
-use twig_core::update::github::Release;
-use twig_core::update::install::{self, Install};
-use twig_core::update::{self, check_now, current_version, download_and_install};
+use grit_core::update::github::Release;
+use grit_core::update::install::{self, Install};
+use grit_core::update::{self, check_now, current_version, download_and_install};
 
 enum State {
     Idle,
@@ -48,7 +48,7 @@ impl Updater {
             _task: None,
         };
         // Development builds don't check, unless asked to for testing.
-        if !cfg!(debug_assertions) || std::env::var_os("TWIG_CHECK_UPDATES").is_some() {
+        if !cfg!(debug_assertions) || std::env::var_os("GRIT_CHECK_UPDATES").is_some() {
             this.check(cx);
         }
         this
@@ -146,7 +146,7 @@ impl Render for Updater {
                 .text_color(theme.muted_foreground)
                 .child("Checking for updates…"),
             State::Available(release) => {
-                let row = row.child(format!("twig {} is available", release.version));
+                let row = row.child(format!("grit {} is available", release.version));
                 match &self.target {
                     Ok(_) => row.child(
                         Button::new("update-install")
@@ -176,10 +176,10 @@ impl Render for Updater {
             } => {
                 let pct = (done * 100).checked_div(*total).unwrap_or(0);
                 row.text_color(theme.muted_foreground)
-                    .child(format!("Downloading twig {}… {pct}%", release.version))
+                    .child(format!("Downloading grit {}… {pct}%", release.version))
             }
             State::Ready(release) => row
-                .child(format!("twig {} is ready", release.version))
+                .child(format!("grit {} is ready", release.version))
                 .child(
                     Button::new("update-restart")
                         .label("Restart to update")

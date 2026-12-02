@@ -8,7 +8,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::diff::{self, ChangeKind, CommitDetails};
+use grit_core::diff::{self, ChangeKind, CommitDetails};
 
 use crate::diff_view::{DiffView, diff_title, file_row};
 
@@ -42,7 +42,7 @@ impl CommitPanel {
     }
 
     /// Loads commit `id` off the UI thread, then shows its first file.
-    pub fn show(&mut self, id: twig_core::ObjectId, cx: &mut Context<Self>) {
+    pub fn show(&mut self, id: grit_core::ObjectId, cx: &mut Context<Self>) {
         if self.details.as_ref().is_some_and(|d| d.id == id) {
             return;
         }

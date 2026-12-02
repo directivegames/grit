@@ -1,12 +1,12 @@
-//! Prints what twig shows for one commit, and how long it took.
+//! Prints what grit shows for one commit, and how long it took.
 //!
-//! cargo run --release -p twig-core --example details -- <repo> <rev>
+//! cargo run --release -p grit-core --example details -- <repo> <rev>
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Result;
-use twig_core::diff::{self, FileDiff};
+use grit_core::diff::{self, FileDiff};
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);

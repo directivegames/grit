@@ -6,7 +6,7 @@ use std::ops::Range;
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::diff::{FileDiff, LineKind};
+use grit_core::diff::{FileDiff, LineKind};
 
 const DIFF_ROW_HEIGHT: f32 = 20.;
 pub const FILE_ROW_HEIGHT: f32 = 24.;

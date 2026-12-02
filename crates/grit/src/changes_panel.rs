@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::status::{self, FileState, Status, StatusEntry};
+use grit_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::diff_view::{DiffView, diff_title, file_row};
 

@@ -1,18 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["crates/twig-core", "crates/twig", "xtask"]
+members = ["crates/grit-core", "crates/grit", "xtask"]
 # `cargo build` without -p builds the app, not the packaging tool.
-default-members = ["crates/twig-core", "crates/twig"]
+default-members = ["crates/grit-core", "crates/grit"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-repository = "https://github.com/haowang1013/twig"
+repository = "https://github.com/directivegames/grit"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
 gix = "0.91.0"
-twig-core = { path = "crates/twig-core" }
+grit-core = { path = "crates/grit-core" }
 
 [profile.release]
 lto = "thin"

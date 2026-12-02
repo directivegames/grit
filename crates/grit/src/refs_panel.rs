@@ -12,8 +12,8 @@ use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::ObjectId;
-use twig_core::refs::{self, Refs};
+use grit_core::ObjectId;
+use grit_core::refs::{self, Refs};
 
 /// Asks the repo view to show a commit.
 pub enum RefsEvent {

@@ -1,12 +1,12 @@
-//! Times the reads twig makes, on real folders.
+//! Times the reads grit makes, on real folders.
 //!
-//! cargo run --release -p twig-core --example probe -- <folder to scan> <repo>
+//! cargo run --release -p grit-core --example probe -- <folder to scan> <repo>
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Result;
-use twig_core::{repo, scan};
+use grit_core::{repo, scan};
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).map(PathBuf::from);

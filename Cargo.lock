@@ -4205,6 +4205,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "grit"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "futures",
+ "gpui-kit",
+ "grit-core",
+ "winresource",
+]
+
+[[package]]
+name = "grit-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 7.0.0",
+ "dunce",
+ "gix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8334,34 +8362,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
-]
-
-[[package]]
-name = "twig"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "futures",
- "gpui-kit",
- "twig-core",
- "winresource",
-]
-
-[[package]]
-name = "twig-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs 7.0.0",
- "dunce",
- "gix",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "ureq",
 ]
 
 [[package]]
