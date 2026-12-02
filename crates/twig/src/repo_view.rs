@@ -4,10 +4,13 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use futures::StreamExt as _;
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use twig_core::repo::{self, CommitRow, RefKind};
+
+use crate::commit_panel::CommitPanel;
 
 /// Rows per chunk sent from the history thread. The first chunk is on screen
 /// before the rest of the walk is done.
@@ -25,6 +28,8 @@ pub struct RepoView {
     error: Option<SharedString>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    panel: Entity<CommitPanel>,
     _load: Task<()>,
 }
 
@@ -34,8 +39,11 @@ impl RepoView {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
+        let panel = cx.new(|_| CommitPanel::new(path.clone()));
         Self {
             _load: Self::load(path.clone(), cx),
+            focus: cx.focus_handle(),
+            panel,
             path,
             name: name.into(),
             branch: branch.map(Into::into),
@@ -63,7 +71,12 @@ impl RepoView {
             while let Some(message) = rx.next().await {
                 let alive = this.update(cx, |this, cx| {
                     match message {
-                        Ok(rows) => this.commits.extend(rows),
+                        Ok(rows) => {
+                            this.commits.extend(rows);
+                            if this.selected.is_none() && !this.commits.is_empty() {
+                                this.select(0, cx);
+                            }
+                        }
                         Err(err) => this.error = Some(err.into()),
                     }
                     cx.notify();
@@ -77,6 +90,33 @@ impl RepoView {
                 cx.notify();
             });
         })
+    }
+
+    /// Selects commit row `ix`, keeps it on screen, and shows it in the panel below.
+    fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.commits.get(ix).map(|row| row.id) else {
+            return;
+        };
+        self.selected = Some(ix);
+        self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.panel.update(cx, |panel, cx| panel.show(id, cx));
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let last = self.commits.len().saturating_sub(1);
+        let current = self.selected.unwrap_or(0);
+        let next = match event.keystroke.key.as_str() {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "pageup" => current.saturating_sub(20),
+            "pagedown" => (current + 20).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.select(next, cx);
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> Div {
@@ -157,9 +197,9 @@ impl RepoView {
                     .text_sm()
                     .when(selected, |el| el.bg(theme.list_active))
                     .when(!selected, |el| el.hover(|style| style.bg(theme.list_hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = Some(ix);
-                        cx.notify();
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.select(ix, cx);
                     }))
                     .child(
                         h_flex()
@@ -224,13 +264,26 @@ impl Render for RepoView {
                 cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
             )
             .track_scroll(&self.scroll)
-            .flex_1()
+            .size_full()
             .into_any_element()
         };
-        v_flex()
+        let list = v_flex()
             .size_full()
-            .child(self.render_header(cx))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_columns(cx))
-            .child(body)
+            .child(div().flex_1().min_h_0().child(body));
+        v_flex().size_full().child(self.render_header(cx)).child(
+            div().flex_1().min_h_0().child(
+                v_resizable("repo-split")
+                    .child(
+                        resizable_panel()
+                            .size(px(380.))
+                            .size_range(px(120.)..px(2000.))
+                            .child(list),
+                    )
+                    .child(resizable_panel().child(self.panel.clone())),
+            ),
+        )
     }
 }

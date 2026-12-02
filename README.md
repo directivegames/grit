@@ -37,6 +37,12 @@ cargo test -p twig-core
 cargo run --release -p twig-core --example probe -- D:\code D:\code\big-repo
 ```
 
+`details` prints what the details panel shows for one commit, and times it:
+
+```powershell
+cargo run --release -p twig-core --example details -- D:\code\big-repo HEAD
+```
+
 Results on 2026-12-02 (Windows, release build):
 
 | Step | Time | Result |
@@ -44,3 +50,5 @@ Results on 2026-12-02 (Windows, release build):
 | Scan `D:\code` | 14–45 ms | 57 repos |
 | Worktrees of the large repo | 6 ms | 5 work folders |
 | History of the large repo, all branches | 240 ms | 9,492 commits; first 500 after 95 ms |
+| Details of a large repo merge | 15 ms | 128 files, same as `git diff --shortstat` |
+| Diffs of all 128 files in that merge | 640 ms | +13,026 −116, same as git; one file takes a few ms |

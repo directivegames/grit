@@ -29,11 +29,14 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Two resizable panes, tree on the left, commit list on the right | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs` |
 | Drop folders on the window; paths on the command line are added the same way | `crates/twig/src/app.rs` |
 | Right-click a top-level row: Remove from twig | `crates/twig/src/app.rs` |
+| Commit details under the commit list: message, author, parents, files changed against the first parent (renames as git finds them), and a unified diff of the selected file with 3 lines of context | `crates/twig-core/src/diff.rs`, `crates/twig/src/commit_panel.rs` |
+| Up, Down, Page Up, Page Down, Home and End move through the commit list | `crates/twig/src/repo_view.rs` |
 
 ## Not done yet
 
 - Commit graph lines.
-- Commit details: files changed, diff.
+- Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
+- Diff against another parent of a merge commit.
 - Local changes, staging, committing.
 - Branches, remotes, tags and stashes per repo.
 - Fetch, pull and push.
