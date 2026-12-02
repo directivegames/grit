@@ -27,7 +27,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Worktrees from git, with branch and missing folders | `crates/twig-core/src/repo.rs` |
 | Commit history of all branches in date order (never a parent before its child), streamed in chunks of 500 | `crates/twig-core/src/repo.rs` |
 | Commit graph beside the commit list: one coloured lane per line of history, merges drawn as rings, branch and merge lines curved. Lanes keep their column and reuse freed columns; lanes past 24 are cut off | `crates/twig-core/src/graph.rs`, `crates/twig/src/graph_view.rs` |
-| Two resizable panes, tree on the left, commit list on the right | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs` |
+| Two resizable panes, tree on the left, commit list on the right. In the tree, as in Fork: folders are solid yellow folders, repos a book, linked worktrees a branch in the accent colour; the branch shows in the repo header, not the tree | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs`, `crates/twig/assets/` |
 | Drop folders on the window; paths on the command line are added the same way | `crates/twig/src/app.rs` |
 | Right-click a top-level row: Remove from twig | `crates/twig/src/app.rs` |
 | Commit details under the commit list: message, author, parents, files changed against the first parent (renames as git finds them), and a unified diff of the selected file with 3 lines of context | `crates/twig-core/src/diff.rs`, `crates/twig/src/commit_panel.rs` |

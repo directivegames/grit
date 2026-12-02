@@ -136,9 +136,18 @@ impl RepoView {
                         Ok(rows) => {
                             let widest = rows.iter().map(|r| r.graph.width).max().unwrap_or(1);
                             this.graph_lanes = this.graph_lanes.max(widest);
+                            let start = this.commits.len();
+                            let head = rows.iter().position(|r| r.head);
                             this.commits.extend(rows);
-                            if this.selected.is_none() && !this.commits.is_empty() {
-                                this.select(0, cx);
+                            // Open on the checked-out commit: the worktrees of a
+                            // repo share one history, and its newest commit is
+                            // the same in each of them.
+                            if this.selected.is_none()
+                                && let Some(head) = head
+                            {
+                                this.select(start + head, cx);
+                                this.scroll
+                                    .scroll_to_item(start + head, ScrollStrategy::Center);
                             }
                         }
                         Err(err) => this.error = Some(err.into()),
@@ -151,6 +160,10 @@ impl RepoView {
             }
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                // HEAD was past the end of the list: start at the top.
+                if this.selected.is_none() && !this.commits.is_empty() {
+                    this.select(0, cx);
+                }
                 cx.notify();
             });
         })
@@ -348,7 +361,13 @@ impl RepoView {
                                     .text_color(color)
                                     .child(label.name.clone())
                             }))
-                            .child(div().min_w_0().truncate().child(row.summary.clone())),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(row.head, |el| el.font_weight(FontWeight::BOLD))
+                                    .child(row.summary.clone()),
+                            ),
                     )
                     .child(
                         div()

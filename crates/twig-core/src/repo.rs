@@ -90,6 +90,9 @@ pub struct CommitRow {
     pub date: String,
     pub refs: Vec<RefLabel>,
     pub graph: GraphRow,
+    /// The commit this work folder has checked out. Every worktree of a repo
+    /// lists the same history; this row is what tells them apart.
+    pub head: bool,
 }
 
 /// Commits reachable from HEAD and every local and remote branch, newest
@@ -108,6 +111,7 @@ pub fn history(
         return Ok(()); // A new repo with no commits.
     }
 
+    let head = repo.head_id().ok().map(|id| id.detach());
     let walk = repo.rev_walk(tips).sorting(Sorting::DateOrder).all()?;
     let mut graph = Graph::new();
     let mut rows = Vec::with_capacity(chunk);
@@ -127,6 +131,7 @@ pub fn history(
             date: time.format_or_unix(gix::date::time::CustomFormat::new("%Y-%m-%d %H:%M")),
             refs: labels.remove(&info.id).unwrap_or_default(),
             graph: graph.row(info.id, &info.parent_ids),
+            head: head == Some(info.id),
         });
         if rows.len() == chunk && !on_chunk(std::mem::replace(&mut rows, Vec::with_capacity(chunk)))
         {

@@ -426,29 +426,20 @@ impl TwigApp {
         let rows = tree(&self.tree, move |ix, entry, _selected, _window, cx| {
             let item = entry.item();
             let theme = cx.theme();
-            let (icon, branch, dim) = match nodes.get(&item.id) {
+            // Like Fork: a solid yellow folder, a book for a repo, and a
+            // branch in the accent colour for a linked worktree.
+            let (icon, color, dim) = match nodes.get(&item.id) {
                 Some(Node::WorkFolder {
-                    branch,
-                    linked,
-                    missing,
-                    ..
+                    linked, missing, ..
                 }) => {
-                    let icon = if *linked {
-                        "icons/git-branch.svg"
+                    let (icon, color) = if *linked {
+                        ("icons/git-branch.svg", theme.info)
                     } else {
-                        "icons/folder-git-2.svg"
+                        ("icons/book-marked.svg", theme.muted_foreground)
                     };
-                    (icon, branch.clone(), *missing)
+                    (icon, color, *missing)
                 }
-                _ => (
-                    if entry.is_expanded() {
-                        "icons/folder-open.svg"
-                    } else {
-                        "icons/folder.svg"
-                    },
-                    None,
-                    false,
-                ),
+                _ => ("icons/folder-solid.svg", folder_color(), false),
             };
             let indent = px(10. + 14. * entry.depth() as f32);
             ListItem::new(ix).pl(indent).child(
@@ -457,23 +448,8 @@ impl TwigApp {
                     .gap_2()
                     .text_sm()
                     .when(dim, |el| el.opacity(0.5))
-                    .child(
-                        Icon::empty()
-                            .path(icon)
-                            .small()
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(div().flex_none().child(item.label.clone()))
-                    .when_some(branch, |el, branch| {
-                        el.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(branch),
-                        )
-                    })
+                    .child(Icon::empty().path(icon).small().text_color(color))
+                    .child(div().min_w_0().truncate().child(item.label.clone()))
                     .when(dim, |el| el.child(div().text_xs().child("missing"))),
             )
         })
@@ -568,6 +544,11 @@ impl Render for TwigApp {
                 )
             })
     }
+}
+
+/// The folder icon's yellow, as in Explorer and Fork.
+fn folder_color() -> Hsla {
+    hsla(42. / 360., 0.92, 0.62, 1.)
 }
 
 /// Every repo in the library, on its own or in a group.
