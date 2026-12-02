@@ -1,0 +1,15 @@
+[package]
+name = "twig-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dirs = "7.0.0"
+dunce = "1.0.5"
+gix.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

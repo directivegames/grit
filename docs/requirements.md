@@ -1,0 +1,40 @@
+# twig requirements
+
+twig is a desktop git GUI in the style of [Fork](https://git-fork.com).
+
+## The problem with Fork
+
+Fork shows the repository manager and a repo's details on separate screens. To move between repos you go back to the manager, pick another repo, and lose the view you had. With many repos and worktrees this means jumping back and forth all day.
+
+## Requirements
+
+1. **Fast and responsive.** The UI never waits on git. Every git read runs off the UI thread, and long lists (commits, files) draw only the rows on screen.
+2. **Both views on one screen.**
+   - Left pane: the tracked repos, with each repo's worktrees under it.
+   - Right pane: the details of the repo or worktree selected on the left.
+   - Selecting another repo changes only the right pane. The left pane stays as it is.
+3. **Adding repos by drag and drop.**
+   - Dropping a repo adds that repo.
+   - Dropping a linked worktree adds the repo that owns it.
+   - Dropping any other folder scans it for repos and adds them as a group named after the folder. The group keeps the sub-folders the repos are in. Dropping the same folder again scans it again.
+
+## Done in the first version
+
+| Requirement | Where |
+| --- | --- |
+| Folder scan: stops at repos, skips `node_modules`, `target` and hidden folders, puts linked worktrees under their repo | `crates/twig-core/src/scan.rs` |
+| Tracked repo list, saved to `%APPDATA%\twig\library.json` | `crates/twig-core/src/library.rs` |
+| Worktrees from git, with branch and missing folders | `crates/twig-core/src/repo.rs` |
+| Commit history of all branches, streamed in chunks of 500 | `crates/twig-core/src/repo.rs` |
+| Two resizable panes, tree on the left, commit list on the right | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs` |
+| Drop folders on the window; paths on the command line are added the same way | `crates/twig/src/app.rs` |
+| Right-click a top-level row: Remove from twig | `crates/twig/src/app.rs` |
+
+## Not done yet
+
+- Commit graph lines.
+- Commit details: files changed, diff.
+- Local changes, staging, committing.
+- Branches, remotes, tags and stashes per repo.
+- Fetch, pull and push.
+- Refreshing when a repo changes on disk.

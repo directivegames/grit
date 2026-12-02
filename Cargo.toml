@@ -1,8 +1,15 @@
-[package]
-name = "twig"
+[workspace]
+resolver = "3"
+members = ["crates/twig-core", "crates/twig"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+[workspace.dependencies]
 anyhow = "1.0.105"
 gix = "0.91.0"
+twig-core = { path = "crates/twig-core" }
+
+[profile.dev.package."*"]
+opt-level = 2

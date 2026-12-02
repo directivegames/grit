@@ -1,0 +1,9 @@
+[package]
+name = "twig"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+twig-core.workspace = true
+gpui-kit = "0.12.0"
+futures = "0.3.34"

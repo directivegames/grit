@@ -1,0 +1,236 @@
+//! The right pane: one repo or worktree, with its commit list.
+
+use std::ops::Range;
+use std::path::PathBuf;
+
+use futures::StreamExt as _;
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use twig_core::repo::{self, CommitRow, RefKind};
+
+/// Rows per chunk sent from the history thread. The first chunk is on screen
+/// before the rest of the walk is done.
+const CHUNK: usize = 500;
+/// Stop walking after this many commits.
+const MAX_COMMITS: usize = 200_000;
+const ROW_HEIGHT: f32 = 26.;
+
+pub struct RepoView {
+    path: PathBuf,
+    name: SharedString,
+    branch: Option<SharedString>,
+    commits: Vec<CommitRow>,
+    loading: bool,
+    error: Option<SharedString>,
+    selected: Option<usize>,
+    scroll: UniformListScrollHandle,
+    _load: Task<()>,
+}
+
+impl RepoView {
+    pub fn new(path: PathBuf, branch: Option<String>, cx: &mut Context<Self>) -> Self {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        Self {
+            _load: Self::load(path.clone(), cx),
+            path,
+            name: name.into(),
+            branch: branch.map(Into::into),
+            commits: Vec::new(),
+            loading: true,
+            error: None,
+            selected: None,
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    /// Walks the history on its own thread and appends each chunk as it arrives.
+    /// Dropping the returned task closes the channel, which stops the thread.
+    fn load(path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<Vec<CommitRow>, String>>();
+        std::thread::spawn(move || {
+            let result = repo::history(&path, MAX_COMMITS, CHUNK, |rows| {
+                tx.unbounded_send(Ok(rows)).is_ok()
+            });
+            if let Err(err) = result {
+                let _ = tx.unbounded_send(Err(format!("{err:#}")));
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some(message) = rx.next().await {
+                let alive = this.update(cx, |this, cx| {
+                    match message {
+                        Ok(rows) => this.commits.extend(rows),
+                        Err(err) => this.error = Some(err.into()),
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                cx.notify();
+            });
+        })
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let count = if self.loading {
+            format!("{} commits, loading…", self.commits.len())
+        } else {
+            format!("{} commits", self.commits.len())
+        };
+        h_flex()
+            .flex_none()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name.clone()),
+            )
+            .when_some(self.branch.clone(), |el, branch| {
+                el.child(
+                    div()
+                        .px_2()
+                        .rounded_md()
+                        .text_sm()
+                        .bg(theme.blue.opacity(0.15))
+                        .text_color(theme.blue)
+                        .child(branch),
+                )
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(self.path.display().to_string()),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(count),
+            )
+    }
+
+    fn render_columns(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        h_flex()
+            .flex_none()
+            .h(px(24.))
+            .px_4()
+            .gap_3()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().flex_1().child("Description"))
+            .child(div().w(px(160.)).child("Author"))
+            .child(div().w(px(72.)).child("Commit"))
+            .child(div().w(px(120.)).child("Date"))
+    }
+
+    fn render_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        range
+            .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
+            .map(|(ix, row)| {
+                let selected = self.selected == Some(ix);
+                h_flex()
+                    .id(ix)
+                    .w_full()
+                    .h(px(ROW_HEIGHT))
+                    .px_4()
+                    .gap_3()
+                    .text_sm()
+                    .when(selected, |el| el.bg(theme.list_active))
+                    .when(!selected, |el| el.hover(|style| style.bg(theme.list_hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(ix);
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .children(row.refs.iter().map(|label| {
+                                let color = match label.kind {
+                                    RefKind::Head => theme.blue,
+                                    RefKind::LocalBranch => theme.success,
+                                    RefKind::RemoteBranch => theme.info,
+                                    RefKind::Tag => theme.warning,
+                                };
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .bg(color.opacity(0.15))
+                                    .text_color(color)
+                                    .child(label.name.clone())
+                            }))
+                            .child(div().min_w_0().truncate().child(row.summary.clone())),
+                    )
+                    .child(
+                        div()
+                            .w(px(160.))
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(row.author.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(72.))
+                            .text_color(theme.muted_foreground)
+                            .child(row.short_id.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(120.))
+                            .text_color(theme.muted_foreground)
+                            .child(row.date.clone()),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+}
+
+impl Render for RepoView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = if let Some(err) = self.error.clone() {
+            div()
+                .p_4()
+                .text_color(cx.theme().danger)
+                .child(err)
+                .into_any_element()
+        } else {
+            uniform_list(
+                "commits",
+                self.commits.len(),
+                cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
+            )
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .child(self.render_header(cx))
+            .child(self.render_columns(cx))
+            .child(body)
+    }
+}

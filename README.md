@@ -1,30 +1,46 @@
 # twig
 
-A desktop git GUI client in the style of [Fork](https://git-fork.com), written in Rust. It is shaped around one person's workflow and must stay fast on large repos with Git LFS, submodules and worktrees.
+A desktop git GUI client in the style of [Fork](https://git-fork.com), written in Rust with [GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com). It keeps every tracked repo and its worktrees on the left and the selected one on the right, so moving between repos is one click. It must stay fast on large repos with Git LFS, submodules and worktrees.
 
-Backlog item: B-017.
+Requirements: [docs/requirements.md](docs/requirements.md). Backlog item: B-017.
 
-## Status
+## Layout
 
-Spike. `src/main.rs` opens a repo with [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`) and times the first reads a GUI needs.
+| Crate | What it holds |
+| --- | --- |
+| `crates/twig-core` | git and storage: folder scan, tracked repo list, worktrees, history. No UI. Uses [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`). |
+| `crates/twig` | the GPUI app |
+
+## Run
 
 ```powershell
-cargo run --release -- D:\code\big-repo
+cargo run -p twig
 ```
 
-First result on a large repo (2026-12-02, Windows, release build):
+Drop a repo, or a folder of repos, on the window. Paths on the command line are added the same way:
+
+```powershell
+cargo run -p twig -- D:\code
+```
+
+`TWIG_LIBRARY` points twig at another repo list file, for tests. The default is `%APPDATA%\twig\library.json`.
+
+## Test
+
+```powershell
+cargo test -p twig-core
+```
+
+`probe` times the reads twig makes, on real folders:
+
+```powershell
+cargo run --release -p twig-core --example probe -- D:\code D:\code\big-repo
+```
+
+Results on 2026-12-02 (Windows, release build):
 
 | Step | Time | Result |
 | --- | --- | --- |
-| open | 4.9 ms | |
-| HEAD | 1.3 ms | `develop` |
-| refs | 4.0 ms | 7 local, 101 remote, 937 tags |
-| history walk | 54 ms | 8,354 commits |
-
-`git rev-list --count HEAD` takes about 135 ms on the same repo, process start included.
-
-## Open decisions
-
-- UI toolkit: GPUI, egui, Iced or Tauri.
-- Git backend: `gix` for reads. Writes (commit, rebase, merge) may go to `gix`, libgit2 or the `git` CLI.
-- Fork an existing client (GitComet, rgitui) or keep building from scratch.
+| Scan `D:\code` | 14–45 ms | 57 repos |
+| Worktrees of the large repo | 6 ms | 5 work folders |
+| History of the large repo, all branches | 240 ms | 9,492 commits; first 500 after 95 ms |

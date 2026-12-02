@@ -1,0 +1,195 @@
+//! Reading one repo: its worktrees and its commit history.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use gix::revision::walk::Sorting;
+use gix::traverse::commit::simple::CommitTimeOrder;
+
+/// A work folder of a repo: the main one or a linked worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    /// The folder name, as shown in the left pane.
+    pub name: String,
+    /// The checked-out branch, `None` when HEAD is detached.
+    pub branch: Option<String>,
+    pub is_main: bool,
+    /// The folder is gone but git still lists the worktree.
+    pub missing: bool,
+}
+
+/// The main work folder of `main` first, then its linked worktrees by name.
+pub fn worktrees(main: &Path) -> Result<Vec<Worktree>> {
+    let repo = gix::open(main).with_context(|| format!("cannot open {}", main.display()))?;
+    let mut list = vec![Worktree {
+        path: main.to_path_buf(),
+        name: folder_name(main),
+        branch: head_branch(repo.git_dir()),
+        is_main: true,
+        missing: false,
+    }];
+    let mut linked = Vec::new();
+    for proxy in repo.worktrees()? {
+        let Ok(path) = proxy.base() else { continue };
+        let path = crate::scan::normalize(&path);
+        linked.push(Worktree {
+            name: folder_name(&path),
+            branch: head_branch(proxy.git_dir()),
+            is_main: false,
+            missing: !path.is_dir(),
+            path,
+        });
+    }
+    linked.sort_by_key(|w| w.name.to_lowercase());
+    list.extend(linked);
+    Ok(list)
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// Reads `<git dir>/HEAD` directly: cheaper than opening a repo per worktree.
+fn head_branch(git_dir: &Path) -> Option<String> {
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let name = head.trim().strip_prefix("ref:")?.trim();
+    Some(name.strip_prefix("refs/heads/").unwrap_or(name).to_string())
+}
+
+/// What kind of ref a label stands for. Sets the label colour in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RefKind {
+    /// The branch HEAD is on, or `HEAD` itself when detached.
+    Head,
+    LocalBranch,
+    RemoteBranch,
+    Tag,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefLabel {
+    pub name: String,
+    pub kind: RefKind,
+}
+
+/// One row of the commit list.
+#[derive(Debug, Clone)]
+pub struct CommitRow {
+    pub id: gix::ObjectId,
+    pub short_id: String,
+    pub summary: String,
+    pub author: String,
+    /// Commit time as `YYYY-MM-DD HH:MM` in the committer's time zone.
+    pub date: String,
+    pub refs: Vec<RefLabel>,
+}
+
+/// Commits reachable from HEAD and every local and remote branch, newest
+/// first, handed to `on_chunk` in chunks of `chunk` rows so the UI can show
+/// the first rows before the walk ends. Stops after `limit` commits, or when
+/// `on_chunk` returns false.
+pub fn history(
+    path: &Path,
+    limit: usize,
+    chunk: usize,
+    mut on_chunk: impl FnMut(Vec<CommitRow>) -> bool,
+) -> Result<()> {
+    let repo = gix::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let (tips, mut labels) = ref_labels(&repo)?;
+    if tips.is_empty() {
+        return Ok(()); // A new repo with no commits.
+    }
+
+    let walk = repo
+        .rev_walk(tips)
+        .sorting(Sorting::ByCommitTime(CommitTimeOrder::NewestFirst))
+        .all()?;
+    let mut rows = Vec::with_capacity(chunk);
+    for (count, info) in walk.enumerate() {
+        if count == limit {
+            break;
+        }
+        let info = info?;
+        let commit = info.object()?;
+        let author = commit.author()?;
+        let time = commit.time()?;
+        rows.push(CommitRow {
+            id: info.id,
+            short_id: info.id.to_hex_with_len(8).to_string(),
+            summary: commit.message()?.summary().to_string(),
+            author: author.name.to_string(),
+            date: time.format_or_unix(gix::date::time::CustomFormat::new("%Y-%m-%d %H:%M")),
+            refs: labels.remove(&info.id).unwrap_or_default(),
+        });
+        if rows.len() == chunk && !on_chunk(std::mem::replace(&mut rows, Vec::with_capacity(chunk)))
+        {
+            return Ok(());
+        }
+    }
+    if !rows.is_empty() {
+        on_chunk(rows);
+    }
+    Ok(())
+}
+
+/// The walk's start points, and the ref labels for each commit.
+type Labels = HashMap<gix::ObjectId, Vec<RefLabel>>;
+
+fn ref_labels(repo: &gix::Repository) -> Result<(Vec<gix::ObjectId>, Labels)> {
+    let mut tips = Vec::new();
+    let mut labels = Labels::new();
+    let head_branch = repo.head_name()?.map(|n| n.as_bstr().to_string());
+
+    if let Ok(head) = repo.head_id() {
+        tips.push(head.detach());
+        if head_branch.is_none() {
+            labels.entry(head.detach()).or_default().push(RefLabel {
+                name: "HEAD".into(),
+                kind: RefKind::Head,
+            });
+        }
+    }
+
+    let refs = repo.references()?;
+    for (iter, kind) in [
+        (refs.local_branches()?, RefKind::LocalBranch),
+        (refs.remote_branches()?, RefKind::RemoteBranch),
+        (refs.tags()?, RefKind::Tag),
+    ] {
+        for reference in iter {
+            let Ok(mut reference) = reference else {
+                continue;
+            };
+            let full = reference.name().as_bstr().to_string();
+            if full.ends_with("/HEAD") {
+                continue; // refs/remotes/origin/HEAD just repeats a branch.
+            }
+            let Ok(id) = reference.peel_to_id() else {
+                continue;
+            };
+            let id = id.detach();
+            let kind = if head_branch.as_deref() == Some(full.as_str()) {
+                RefKind::Head
+            } else {
+                kind
+            };
+            if kind != RefKind::Tag {
+                tips.push(id);
+            }
+            let name = reference.name().shorten().to_string();
+            labels.entry(id).or_default().push(RefLabel { name, kind });
+        }
+    }
+    for list in labels.values_mut() {
+        list.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.name.cmp(&b.name)));
+    }
+    tips.sort();
+    tips.dedup();
+    Ok((tips, labels))
+}
