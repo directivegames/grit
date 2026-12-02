@@ -1,0 +1,489 @@
+//! The refs tree beside the commit list, as in Fork: a filter, then
+//! branches, remotes, tags, stashes and submodules. Names with `/` fold into
+//! folders. Clicking a ref shows its commit.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use twig_core::ObjectId;
+use twig_core::refs::{self, Refs};
+
+/// Asks the repo view to show a commit.
+pub enum RefsEvent {
+    Show(ObjectId),
+}
+
+#[derive(Clone)]
+enum Node {
+    Section,
+    Folder,
+    Branch { target: ObjectId, head: bool },
+    Remote { github: bool },
+    RemoteBranch { target: ObjectId },
+    Tag { target: ObjectId },
+    Stash { target: ObjectId },
+    Submodule,
+}
+
+impl Node {
+    fn target(&self) -> Option<ObjectId> {
+        match self {
+            Node::Branch { target, .. }
+            | Node::RemoteBranch { target }
+            | Node::Tag { target }
+            | Node::Stash { target } => Some(*target),
+            _ => None,
+        }
+    }
+}
+
+const BRANCHES: &str = "sec:branches";
+const REMOTES: &str = "sec:remotes";
+const TAGS: &str = "sec:tags";
+const STASHES: &str = "sec:stashes";
+const SUBMODULES: &str = "sec:submodules";
+
+pub struct RefsPanel {
+    repo: PathBuf,
+    refs: Option<Refs>,
+    error: Option<SharedString>,
+    filter: Entity<InputState>,
+    tree: Entity<TreeState>,
+    nodes: Rc<HashMap<SharedString, Node>>,
+    /// Rows the user opened or closed. Others use their default.
+    folded: HashMap<SharedString, bool>,
+    /// The row last reported, so a redraw doesn't report it again.
+    shown: Option<SharedString>,
+    _load: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<RefsEvent> for RefsPanel {}
+
+impl RefsPanel {
+    pub fn new(repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let tree = cx.new(|cx| TreeState::new(cx));
+        let subscriptions = vec![
+            cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.rebuild(cx);
+                }
+            }),
+            cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
+                let (TreeEvent::Expanded(id) | TreeEvent::Collapsed(id)) = event;
+                // While filtering everything is open; don't remember that.
+                if !this.filtering(cx) {
+                    this.folded
+                        .insert(id.clone(), matches!(event, TreeEvent::Expanded(_)));
+                }
+            }),
+            cx.observe(&tree, |this, tree, cx| {
+                let id = tree.read(cx).selected_item().map(|i| i.id.clone());
+                if id == this.shown {
+                    return;
+                }
+                this.shown = id.clone();
+                if let Some(target) = id.and_then(|id| this.nodes.get(&id)?.target()) {
+                    cx.emit(RefsEvent::Show(target));
+                }
+            }),
+        ];
+        let mut this = Self {
+            repo,
+            refs: None,
+            error: None,
+            filter,
+            tree,
+            nodes: Rc::default(),
+            folded: HashMap::new(),
+            shown: None,
+            _load: None,
+            _subscriptions: subscriptions,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    /// Reads the refs again, for example after a fetch or a commit.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let repo = self.repo.clone();
+        let task =
+            cx.background_spawn(async move { refs::refs(&repo).map_err(|e| format!("{e:#}")) });
+        self._load = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(refs) => {
+                        this.refs = Some(refs);
+                        this.error = None;
+                    }
+                    Err(err) => this.error = Some(err.into()),
+                }
+                this.rebuild(cx);
+            });
+        }));
+    }
+
+    fn filtering(&self, cx: &App) -> bool {
+        !self.filter.read(cx).value().trim().is_empty()
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let Some(refs) = &self.refs else {
+            cx.notify();
+            return;
+        };
+        let query = self.filter.read(cx).value().trim().to_lowercase();
+        let filtering = !query.is_empty();
+        let matches = |name: &str| !filtering || name.to_lowercase().contains(&query);
+        let head_branch = refs
+            .branches
+            .iter()
+            .find(|b| b.is_head)
+            .map(|b| b.name.clone());
+        let folded = &self.folded;
+        let open =
+            |id: &str, default: bool| filtering || folded.get(id).copied().unwrap_or(default);
+        let mut nodes = HashMap::new();
+        let mut sections = Vec::new();
+
+        // Branches: the folder holding the checked-out branch starts open.
+        let branches: Vec<_> = refs
+            .branches
+            .iter()
+            .filter(|b| matches(&b.name))
+            .map(|b| {
+                let node = Node::Branch {
+                    target: b.target,
+                    head: b.is_head,
+                };
+                (b.name.clone(), node)
+            })
+            .collect();
+        let head_dirs = head_branch.as_deref().map(parent_dirs).unwrap_or_default();
+        let count = branches.len();
+        let children = nest("b:", branches, &mut nodes, &|dir| {
+            open(&format!("b:dir:{dir}"), head_dirs.iter().any(|d| d == dir))
+        });
+        sections.push(section(
+            BRANCHES,
+            "Branches",
+            count,
+            children,
+            open(BRANCHES, true),
+            filtering,
+            &mut nodes,
+        ));
+
+        // Remotes, each with its branches.
+        let mut remote_items = Vec::new();
+        for remote in &refs.remotes {
+            let prefix = format!("r:{}/", remote.name);
+            let leaves: Vec<_> = remote
+                .branches
+                .iter()
+                .filter(|b| matches(&format!("{}/{}", remote.name, b.name)))
+                .map(|b| (b.name.clone(), Node::RemoteBranch { target: b.target }))
+                .collect();
+            if filtering && leaves.is_empty() {
+                continue;
+            }
+            let children = nest(&prefix, leaves, &mut nodes, &|dir| {
+                open(&format!("{prefix}dir:{dir}"), false)
+            });
+            let id: SharedString = format!("remote:{}", remote.name).into();
+            nodes.insert(
+                id.clone(),
+                Node::Remote {
+                    github: remote.is_github(),
+                },
+            );
+            let expanded = open(&id, false);
+            remote_items.push(
+                TreeItem::new(id, remote.name.clone())
+                    .children(children)
+                    .expanded(expanded),
+            );
+        }
+        let remotes_shown = !filtering || !remote_items.is_empty();
+        if remotes_shown {
+            let id: SharedString = REMOTES.into();
+            nodes.insert(id.clone(), Node::Section);
+            sections.push(Some(
+                TreeItem::new(id, "Remotes")
+                    .children(remote_items)
+                    .expanded(open(REMOTES, true)),
+            ));
+        }
+
+        let tags: Vec<_> = refs
+            .tags
+            .iter()
+            .filter(|t| matches(&t.name))
+            .map(|t| (t.name.clone(), Node::Tag { target: t.target }))
+            .collect();
+        let count = tags.len();
+        let children = nest("t:", tags, &mut nodes, &|dir| {
+            open(&format!("t:dir:{dir}"), false)
+        });
+        sections.push(section(
+            TAGS,
+            "Tags",
+            count,
+            children,
+            open(TAGS, false),
+            filtering,
+            &mut nodes,
+        ));
+
+        let stashes: Vec<TreeItem> = refs
+            .stashes
+            .iter()
+            .filter(|s| matches(&s.message))
+            .map(|s| {
+                let id: SharedString = format!("s:{}", s.index).into();
+                nodes.insert(id.clone(), Node::Stash { target: s.target });
+                TreeItem::new(id, format!("stash@{{{}}}  {}", s.index, s.message))
+            })
+            .collect();
+        let count = stashes.len();
+        sections.push(section(
+            STASHES,
+            "Stashes",
+            count,
+            stashes,
+            open(STASHES, false),
+            filtering,
+            &mut nodes,
+        ));
+
+        let submodules: Vec<TreeItem> = refs
+            .submodules
+            .iter()
+            .filter(|m| matches(&m.name) || matches(&m.path))
+            .map(|m| {
+                let id: SharedString = format!("m:{}", m.name).into();
+                nodes.insert(id.clone(), Node::Submodule);
+                TreeItem::new(id, m.path.clone())
+            })
+            .collect();
+        let count = submodules.len();
+        sections.push(section(
+            SUBMODULES,
+            "Submodules",
+            count,
+            submodules,
+            open(SUBMODULES, false),
+            filtering,
+            &mut nodes,
+        ));
+
+        let items: Vec<TreeItem> = sections.into_iter().flatten().collect();
+        let selected = self.shown.clone();
+        self.nodes = Rc::new(nodes);
+        self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            if let Some(ix) = selected.and_then(|id| tree.index_of(&id)) {
+                tree.set_selected_index(Some(ix), cx);
+            }
+        });
+        cx.notify();
+    }
+}
+
+/// A top-level section row. While filtering, an empty section is hidden.
+fn section(
+    id: &'static str,
+    label: &'static str,
+    count: usize,
+    children: Vec<TreeItem>,
+    expanded: bool,
+    filtering: bool,
+    nodes: &mut HashMap<SharedString, Node>,
+) -> Option<TreeItem> {
+    if filtering && count == 0 {
+        return None;
+    }
+    nodes.insert(id.into(), Node::Section);
+    Some(
+        TreeItem::new(id, label)
+            .children(children)
+            .expanded(expanded),
+    )
+}
+
+/// `a/b/c` → `["a", "a/b"]`: the folders a name sits in.
+fn parent_dirs(name: &str) -> Vec<String> {
+    let parts: Vec<&str> = name.split('/').collect();
+    (1..parts.len()).map(|n| parts[..n].join("/")).collect()
+}
+
+/// Folds `feature/x`-style names into folder rows, folders first, each level
+/// in the order given. Leaf ids are `<prefix><name>`, folder ids
+/// `<prefix>dir:<path>`.
+fn nest(
+    prefix: &str,
+    leaves: Vec<(String, Node)>,
+    nodes: &mut HashMap<SharedString, Node>,
+    open: &dyn Fn(&str) -> bool,
+) -> Vec<TreeItem> {
+    #[derive(Default)]
+    struct Dir {
+        dirs: BTreeMap<String, Dir>,
+        leaves: Vec<(String, String, Node)>,
+    }
+    let mut top = Dir::default();
+    for (name, node) in leaves {
+        let mut dir = &mut top;
+        let mut parts: Vec<&str> = name.split('/').collect();
+        let label = parts.pop().unwrap_or_default().to_string();
+        for part in parts {
+            dir = dir.dirs.entry(part.to_string()).or_default();
+        }
+        dir.leaves.push((label, name.clone(), node));
+    }
+    fn build(
+        prefix: &str,
+        path: &str,
+        dir: Dir,
+        nodes: &mut HashMap<SharedString, Node>,
+        open: &dyn Fn(&str) -> bool,
+    ) -> Vec<TreeItem> {
+        let mut items = Vec::new();
+        for (name, sub) in dir.dirs {
+            let sub_path = if path.is_empty() {
+                name.clone()
+            } else {
+                format!("{path}/{name}")
+            };
+            let id: SharedString = format!("{prefix}dir:{sub_path}").into();
+            nodes.insert(id.clone(), Node::Folder);
+            let children = build(prefix, &sub_path, sub, nodes, open);
+            items.push(
+                TreeItem::new(id, name)
+                    .children(children)
+                    .expanded(open(&sub_path)),
+            );
+        }
+        for (label, full, node) in dir.leaves {
+            let id: SharedString = format!("{prefix}{full}").into();
+            nodes.insert(id.clone(), node);
+            items.push(TreeItem::new(id, label));
+        }
+        items
+    }
+    build(prefix, "", top, nodes, open)
+}
+
+impl Render for RefsPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let filter = div().flex_none().p_2().child(
+            Input::new(&self.filter).small().cleanable(true).prefix(
+                Icon::empty()
+                    .path("icons/search.svg")
+                    .small()
+                    .text_color(theme.muted_foreground),
+            ),
+        );
+        let body = if let Some(err) = self.error.clone() {
+            div()
+                .p_2()
+                .text_xs()
+                .text_color(theme.danger)
+                .child(err)
+                .into_any_element()
+        } else {
+            let nodes = self.nodes.clone();
+            tree(&self.tree, move |ix, entry, _selected, _window, cx| {
+                let theme = cx.theme();
+                let item = entry.item();
+                let node = nodes.get(&item.id);
+                let chevron = if entry.is_folder() {
+                    let icon = if entry.is_expanded() {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    };
+                    Icon::empty()
+                        .path(icon)
+                        .xsmall()
+                        .text_color(theme.muted_foreground)
+                        .into_any_element()
+                } else {
+                    div().w(px(12.)).into_any_element()
+                };
+                let icon = |path: &'static str, color: Hsla| {
+                    Some(Icon::empty().path(path).small().text_color(color))
+                };
+                let (icon, bold) = match node {
+                    Some(Node::Section) => (None, true),
+                    Some(Node::Folder) => (icon("icons/folder.svg", theme.muted_foreground), false),
+                    Some(Node::Branch { head: true, .. }) => {
+                        (icon("icons/check.svg", theme.foreground), true)
+                    }
+                    Some(Node::Branch { .. }) | Some(Node::RemoteBranch { .. }) => {
+                        (icon("icons/git-branch.svg", theme.muted_foreground), false)
+                    }
+                    Some(Node::Remote { github: true }) => {
+                        (icon("icons/github.svg", theme.foreground), false)
+                    }
+                    Some(Node::Remote { .. }) => {
+                        (icon("icons/cloud.svg", theme.muted_foreground), false)
+                    }
+                    Some(Node::Tag { .. }) => {
+                        (icon("icons/tag.svg", theme.muted_foreground), false)
+                    }
+                    Some(Node::Stash { .. }) => {
+                        (icon("icons/archive.svg", theme.muted_foreground), false)
+                    }
+                    Some(Node::Submodule) => {
+                        (icon("icons/package.svg", theme.muted_foreground), false)
+                    }
+                    None => (None, false),
+                };
+                let indent = px(6. + 14. * entry.depth() as f32);
+                ListItem::new(ix).pl(indent).child(
+                    h_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .text_sm()
+                        .child(chevron)
+                        .children(icon)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                .child(item.label.clone()),
+                        ),
+                )
+            })
+            .into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .bg(theme.sidebar)
+            .child(filter)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parent_dirs;
+
+    #[test]
+    fn parents_of_a_nested_name() {
+        assert_eq!(parent_dirs("a/b/c"), ["a", "a/b"]);
+        assert!(parent_dirs("main").is_empty());
+    }
+}

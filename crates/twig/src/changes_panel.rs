@@ -1,5 +1,5 @@
-//! Local changes: unstaged and staged files, the diff of the selected one,
-//! and the commit box.
+//! Local changes: unstaged and staged files and the commit box. The diff of
+//! the selected file is shown by the repo view, under the commit list.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,9 +14,11 @@ use twig_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::diff_view::{DiffView, diff_title, file_row};
 
-/// Tells the repo view that HEAD moved, so the commit list must reload.
 pub enum ChangesEvent {
+    /// HEAD moved, so the commit list must reload.
     Committed,
+    /// The user picked a file: show its diff.
+    FileSelected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,8 @@ pub struct ChangesPanel {
     action_error: Option<SharedString>,
     unstaged_scroll: UniformListScrollHandle,
     staged_scroll: UniformListScrollHandle,
+    /// The file lists' focus: arrow keys move through both lists while they have it.
+    list_focus: FocusHandle,
     _status_task: Option<Task<()>>,
     _diff_task: Option<Task<()>>,
     _action_task: Option<Task<()>>,
@@ -60,19 +63,43 @@ impl ChangesPanel {
             status: None,
             error: None,
             selected: None,
-            diff: cx.new(|_| DiffView::new()),
+            diff: cx.new(DiffView::new),
             message,
             amend: false,
             busy: None,
             action_error: None,
             unstaged_scroll: UniformListScrollHandle::new(),
             staged_scroll: UniformListScrollHandle::new(),
+            list_focus: cx.focus_handle(),
             _status_task: None,
             _diff_task: None,
             _action_task: None,
         };
         this.refresh(cx);
         this
+    }
+
+    /// The diff of the selected file, for the repo view to place.
+    pub fn diff(&self) -> Entity<DiffView> {
+        self.diff.clone()
+    }
+
+    /// The selected file and whether it is on the staged side.
+    pub fn selection(&self) -> Option<(bool, &str)> {
+        self.selected
+            .as_ref()
+            .map(|(side, path)| (*side == Side::Staged, path.as_str()))
+    }
+
+    /// Stages the selected file, or unstages it when it is staged.
+    pub fn toggle_selected(&mut self, cx: &mut Context<Self>) {
+        let Some((side, path)) = self.selected.clone() else {
+            return;
+        };
+        match side {
+            Side::Unstaged => self.stage(path, cx),
+            Side::Staged => self.unstage(path, cx),
+        }
     }
 
     pub fn status(&self) -> Option<&Status> {
@@ -280,9 +307,11 @@ impl ChangesPanel {
         &mut self,
         side: Side,
         range: Range<usize>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
+        let focused = self.list_focus.is_focused(window);
         let Some(status) = &self.status else {
             return Vec::new();
         };
@@ -323,6 +352,7 @@ impl ChangesPanel {
                     color,
                     &entry.path,
                     selected,
+                    focused,
                     &theme,
                 )
                 .group("file-row")
@@ -335,6 +365,7 @@ impl ChangesPanel {
                         }
                     } else {
                         this.select(side, path.clone(), cx);
+                        cx.emit(ChangesEvent::FileSelected);
                     }
                 }))
                 .child(div().flex_1())
@@ -380,13 +411,17 @@ impl ChangesPanel {
             Side::Unstaged => uniform_list(
                 "unstaged",
                 count,
-                cx.processor(|this, range, _, cx| this.render_list(Side::Unstaged, range, cx)),
+                cx.processor(|this, range, window, cx| {
+                    this.render_list(Side::Unstaged, range, window, cx)
+                }),
             )
             .track_scroll(&self.unstaged_scroll),
             Side::Staged => uniform_list(
                 "staged",
                 count,
-                cx.processor(|this, range, _, cx| this.render_list(Side::Staged, range, cx)),
+                cx.processor(|this, range, window, cx| {
+                    this.render_list(Side::Staged, range, window, cx)
+                }),
             )
             .track_scroll(&self.staged_scroll),
         };
@@ -474,6 +509,46 @@ impl ChangesPanel {
             )
     }
 
+    /// Up and down walk the unstaged files, then the staged ones, as one list.
+    fn on_list_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(status) = &self.status else { return };
+        let all: Vec<(Side, String)> = status
+            .unstaged
+            .iter()
+            .map(|e| (Side::Unstaged, e.path.clone()))
+            .chain(status.staged.iter().map(|e| (Side::Staged, e.path.clone())))
+            .collect();
+        if all.is_empty() {
+            return;
+        }
+        let last = all.len() - 1;
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|sel| all.iter().position(|item| item == sel))
+            .unwrap_or(0);
+        let next = match event.keystroke.key.as_str() {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        let (side, path) = all[next].clone();
+        let unstaged = status.unstaged.len();
+        match side {
+            Side::Unstaged => self
+                .unstaged_scroll
+                .scroll_to_item(next, ScrollStrategy::Nearest),
+            Side::Staged => self
+                .staged_scroll
+                .scroll_to_item(next - unstaged, ScrollStrategy::Nearest),
+        }
+        self.select(side, path, cx);
+        cx.emit(ChangesEvent::FileSelected);
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         if keys.key == "enter" && (keys.modifiers.control || keys.modifiers.platform) {
@@ -502,20 +577,31 @@ impl Render for ChangesPanel {
                 .child("Reading status…")
                 .into_any_element();
         }
-        let left = v_flex()
+        let count = self.change_count();
+        v_flex()
             .size_full()
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(self.render_section(Side::Unstaged, cx))
-            .child(self.render_section(Side::Staged, cx))
-            .child(self.render_commit_box(cx));
-        h_resizable("changes-split")
             .child(
-                resizable_panel()
-                    .size(px(380.))
-                    .size_range(px(240.)..px(900.))
-                    .child(left),
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1p5()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(format!("Local changes ({count})")),
             )
-            .child(resizable_panel().child(self.diff.clone()))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .track_focus(&self.list_focus)
+                    .on_key_down(cx.listener(Self::on_list_key_down))
+                    .child(self.render_section(Side::Unstaged, cx))
+                    .child(self.render_section(Side::Staged, cx)),
+            )
+            .child(self.render_commit_box(cx))
             .into_any_element()
     }
 }

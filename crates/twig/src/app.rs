@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
@@ -42,6 +43,9 @@ pub struct TwigApp {
     nodes: Rc<HashMap<SharedString, Node>>,
     /// Rows the user folded. Everything else starts unfolded.
     collapsed: HashSet<SharedString>,
+    /// The filter box above the tree, and its text in lower case.
+    filter: Entity<InputState>,
+    query: String,
     selected: Option<PathBuf>,
     /// One view per work folder opened so far, so going back to a repo is instant.
     views: HashMap<PathBuf, Entity<RepoView>>,
@@ -63,6 +67,7 @@ impl TwigApp {
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
         };
         let tree = cx.new(|cx| TreeState::new(cx));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(Updater::new);
         let subscriptions = vec![
             cx.observe(&updater, |_, _, cx| cx.notify()),
@@ -76,6 +81,12 @@ impl TwigApp {
             cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
                 this.on_fold(event, cx)
             }),
+            cx.subscribe(&filter, |this, filter, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    this.query = filter.read(cx).value().trim().to_lowercase();
+                    this.rebuild_tree(cx);
+                }
+            }),
         ];
         let mut this = Self {
             library,
@@ -84,6 +95,8 @@ impl TwigApp {
             tree,
             nodes: Rc::default(),
             collapsed: HashSet::new(),
+            filter,
+            query: String::new(),
             selected: None,
             views: HashMap::new(),
             status,
@@ -247,6 +260,10 @@ impl TwigApp {
             self.rebuild_tree(cx);
             return;
         }
+        // While filtering everything is open, which is not a fold to remember.
+        if !self.query.is_empty() {
+            return;
+        }
         match event {
             TreeEvent::Expanded(id) => self.collapsed.remove(id),
             TreeEvent::Collapsed(id) => self.collapsed.insert(id.clone()),
@@ -265,16 +282,14 @@ impl TwigApp {
                     path,
                     repos: members,
                 } => {
-                    groups.push((
-                        name.to_lowercase(),
-                        self.group_item(name, path, members, &mut nodes),
-                    ));
+                    if let Some(item) = self.group_item(name, path, members, &mut nodes) {
+                        groups.push((name.to_lowercase(), item));
+                    }
                 }
                 Entry::Repo { path } => {
-                    repos.push((
-                        folder_name(path).to_lowercase(),
-                        self.repo_item(path, &mut nodes),
-                    ));
+                    if let Some(item) = self.repo_item(path, false, &mut nodes) {
+                        repos.push((folder_name(path).to_lowercase(), item));
+                    }
                 }
             }
         }
@@ -297,15 +312,25 @@ impl TwigApp {
         cx.notify();
     }
 
+    /// Whether a row named `name` passes the filter.
+    fn matches(&self, name: &str) -> bool {
+        self.query.is_empty() || name.to_lowercase().contains(&self.query)
+    }
+
+    /// Whether row `id` starts open: always while filtering.
+    fn is_open(&self, id: &SharedString) -> bool {
+        !self.query.is_empty() || !self.collapsed.contains(id)
+    }
+
     /// A folder added as a group. Repos in sub-folders sit under folder rows,
-    /// as on disk.
+    /// as on disk. `None` when the filter leaves nothing in it.
     fn group_item(
         &self,
         name: &str,
         root: &Path,
         members: &[PathBuf],
         nodes: &mut HashMap<SharedString, Node>,
-    ) -> TreeItem {
+    ) -> Option<TreeItem> {
         #[derive(Default)]
         struct Dir {
             dirs: BTreeMap<String, Dir>,
@@ -325,40 +350,69 @@ impl TwigApp {
             dir.repos.push(repo.clone());
         }
 
+        // A folder whose name matches keeps everything in it.
         fn build(
             app: &TwigApp,
             id: SharedString,
             label: String,
             dir: Dir,
+            keep_all: bool,
             nodes: &mut HashMap<SharedString, Node>,
-        ) -> TreeItem {
+        ) -> Option<TreeItem> {
+            let keep_all = keep_all || app.matches(&label);
             let mut children: Vec<TreeItem> = dir
                 .dirs
                 .into_iter()
-                .map(|(name, sub)| build(app, format!("{id}/{name}").into(), name, sub, nodes))
+                .filter_map(|(name, sub)| {
+                    build(
+                        app,
+                        format!("{id}/{name}").into(),
+                        name,
+                        sub,
+                        keep_all,
+                        nodes,
+                    )
+                })
                 .collect();
             let mut repos = dir.repos;
             repos.sort_by_key(|p| folder_name(p).to_lowercase());
-            children.extend(repos.iter().map(|repo| app.repo_item(repo, nodes)));
+            children.extend(
+                repos
+                    .iter()
+                    .filter_map(|repo| app.repo_item(repo, keep_all, nodes)),
+            );
+            if children.is_empty() && !app.query.is_empty() {
+                return None;
+            }
             nodes.insert(id.clone(), Node::Folder);
-            let expanded = !app.collapsed.contains(&id);
-            TreeItem::new(id, label)
-                .children(children)
-                .expanded(expanded)
+            let expanded = app.is_open(&id);
+            Some(
+                TreeItem::new(id, label)
+                    .children(children)
+                    .expanded(expanded),
+            )
         }
         build(
             self,
             format!("group:{}", root.display()).into(),
             name.to_string(),
             top,
+            false,
             nodes,
         )
     }
 
-    /// A repo row. Its linked worktrees sit under it.
-    fn repo_item(&self, path: &Path, nodes: &mut HashMap<SharedString, Node>) -> TreeItem {
+    /// A repo row. Its linked worktrees sit under it. With a filter, a repo
+    /// shows when its name or one of its worktrees' names matches.
+    fn repo_item(
+        &self,
+        path: &Path,
+        keep_all: bool,
+        nodes: &mut HashMap<SharedString, Node>,
+    ) -> Option<TreeItem> {
         let id = work_folder_id(path);
         let list = self.worktrees.get(path);
+        let keep_all = keep_all || self.matches(&folder_name(path));
         let main = list.and_then(|l| l.iter().find(|w| w.is_main));
         nodes.insert(
             id.clone(),
@@ -372,7 +426,7 @@ impl TwigApp {
         let linked: Vec<TreeItem> = list
             .into_iter()
             .flatten()
-            .filter(|w| !w.is_main)
+            .filter(|w| !w.is_main && (keep_all || self.matches(&w.name)))
             .map(|w| {
                 let child_id = work_folder_id(&w.path);
                 nodes.insert(
@@ -387,13 +441,16 @@ impl TwigApp {
                 TreeItem::new(child_id, w.name.clone())
             })
             .collect();
+        if !keep_all && linked.is_empty() {
+            return None;
+        }
         let item = TreeItem::new(id.clone(), folder_name(path));
-        if linked.is_empty() {
+        Some(if linked.is_empty() {
             item
         } else {
-            let expanded = !self.collapsed.contains(&id);
+            let expanded = self.is_open(&id);
             item.children(linked).expanded(expanded)
-        }
+        })
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -423,7 +480,9 @@ impl TwigApp {
 
         let nodes = self.nodes.clone();
         let app = cx.entity().downgrade();
+        let open_id = self.selected.as_deref().map(work_folder_id);
         let rows = tree(&self.tree, move |ix, entry, _selected, _window, cx| {
+            let selected = open_id.as_ref() == Some(&entry.item().id);
             let item = entry.item();
             let theme = cx.theme();
             // Like Fork: a solid yellow folder, a book for a repo, and a
@@ -442,16 +501,40 @@ impl TwigApp {
                 _ => ("icons/folder-solid.svg", folder_color(), false),
             };
             let indent = px(10. + 14. * entry.depth() as f32);
-            ListItem::new(ix).pl(indent).child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .text_sm()
-                    .when(dim, |el| el.opacity(0.5))
-                    .child(Icon::empty().path(icon).small().text_color(color))
-                    .child(div().min_w_0().truncate().child(item.label.clone()))
-                    .when(dim, |el| el.child(div().text_xs().child("missing"))),
-            )
+            // The open work folder: an accent bar at the row's edge, its
+            // icon and name in the accent colour and bold.
+            let color = if selected { theme.blue } else { color };
+            ListItem::new(ix)
+                .pl(indent)
+                .when(selected, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .left(-indent)
+                            .top_0()
+                            .bottom_0()
+                            .w(px(3.))
+                            .bg(theme.blue),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .text_sm()
+                        .when(dim, |el| el.opacity(0.5))
+                        .child(Icon::empty().path(icon).small().text_color(color))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .when(selected, |el| {
+                                    el.font_weight(FontWeight::SEMIBOLD).text_color(theme.blue)
+                                })
+                                .child(item.label.clone()),
+                        )
+                        .when(dim, |el| el.child(div().text_xs().child("missing"))),
+                )
         })
         .context_menu(move |_ix, entry, menu, _window, cx| {
             // Only top-level rows can be removed; a repo inside a group goes with its group.
@@ -469,9 +552,18 @@ impl TwigApp {
                 }),
             )
         });
+        let filter = div().flex_none().px_2().pb_2().child(
+            Input::new(&self.filter).small().cleanable(true).prefix(
+                Icon::empty()
+                    .path("icons/search.svg")
+                    .small()
+                    .text_color(cx.theme().muted_foreground),
+            ),
+        );
         v_flex()
             .size_full()
             .child(header)
+            .child(filter)
             .child(div().flex_1().min_h_0().child(rows))
             .into_any_element()
     }

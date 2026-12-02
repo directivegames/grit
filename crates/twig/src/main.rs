@@ -10,7 +10,9 @@ mod changes_panel;
 mod commit_panel;
 mod diff_view;
 mod graph_view;
+mod refs_panel;
 mod repo_view;
+mod terminal_view;
 mod updater;
 
 use gpui_kit::*;

@@ -1,22 +1,28 @@
-//! The right pane: one repo or worktree, with its history and its local changes.
+//! The right pane: one repo or worktree. Its refs on the left, the history
+//! in the middle with a commit's or a local file's diff under it, and the
+//! local changes on the right, all on screen at once.
 
 use std::ops::Range;
 use std::path::PathBuf;
 
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use twig_core::ObjectId;
 use twig_core::remote;
 use twig_core::repo::{self, CommitRow, RefKind};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
+use crate::diff_view::selection_color;
 use crate::graph_view::{graph_cell, graph_width};
+use crate::refs_panel::{RefsEvent, RefsPanel};
+use crate::terminal_view::{TerminalEvent, TerminalView};
 
 /// A git command that talks to a remote, run from the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,10 +44,11 @@ impl RemoteOp {
     }
 }
 
+/// What the pane under the commit list shows: the last thing clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    History,
-    Changes,
+enum Pane {
+    Commit,
+    Local,
 }
 
 /// Rows per chunk sent from the history thread. The first chunk is on screen
@@ -64,9 +71,12 @@ pub struct RepoView {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     panel: Entity<CommitPanel>,
-    tab: Tab,
-    /// Made on first draw, because its message box needs the window.
+    pane: Pane,
+    /// Made on first draw, because their text boxes need the window.
     changes: Option<Entity<ChangesPanel>>,
+    refs: Option<Entity<RefsPanel>>,
+    /// A ref was clicked before its commit was loaded: select it when it comes.
+    pending_jump: Option<ObjectId>,
     _load: Task<()>,
     /// The fetch, pull or push running now.
     remote_op: Option<RemoteOp>,
@@ -76,6 +86,9 @@ pub struct RepoView {
     /// The remote's web page; `None` while unknown or when there is none.
     web_url: Option<String>,
     _web_task: Task<()>,
+    /// The shell in this work folder, started the first time it is shown.
+    terminal: Option<Entity<TerminalView>>,
+    show_terminal: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -100,8 +113,12 @@ impl RepoView {
             error: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
-            tab: Tab::History,
+            pane: Pane::Commit,
             changes: None,
+            refs: None,
+            pending_jump: None,
+            terminal: None,
+            show_terminal: false,
             remote_op: None,
             _remote_task: None,
             notice: None,
@@ -111,10 +128,14 @@ impl RepoView {
         }
     }
 
-    /// Reads the local changes again, for example when the window comes back to the front.
+    /// Reads the local changes and the refs again, for example when the
+    /// window comes back to the front.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if let Some(changes) = &self.changes {
             changes.update(cx, |c, cx| c.refresh(cx));
+        }
+        if let Some(refs) = &self.refs {
+            refs.update(cx, |r, cx| r.refresh(cx));
         }
     }
 
@@ -123,27 +144,60 @@ impl RepoView {
         self.commits.clear();
         self.graph_lanes = 1;
         self.selected = None;
+        self.pending_jump = None;
         self.loading = true;
         self.error = None;
         self._load = Self::load(self.path.clone(), cx);
+        if let Some(refs) = &self.refs {
+            refs.update(cx, |r, cx| r.refresh(cx));
+        }
         cx.notify();
     }
 
-    fn ensure_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.changes.is_some() {
+    fn ensure_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.is_none() {
+            let changes = cx.new(|cx| ChangesPanel::new(self.path.clone(), window, cx));
+            self._subscriptions.push(cx.subscribe(
+                &changes,
+                |this, _, event: &ChangesEvent, cx| match event {
+                    ChangesEvent::Committed => this.reload_history(cx),
+                    ChangesEvent::FileSelected => {
+                        this.pane = Pane::Local;
+                        cx.notify();
+                    }
+                },
+            ));
+            // Redraw the branch, the counts and the local diff when the status changes.
+            self._subscriptions
+                .push(cx.observe(&changes, |_, _, cx| cx.notify()));
+            self.changes = Some(changes);
+        }
+        if self.refs.is_none() {
+            let refs = cx.new(|cx| RefsPanel::new(self.path.clone(), window, cx));
+            self._subscriptions
+                .push(
+                    cx.subscribe(&refs, |this, _, event: &RefsEvent, cx| match event {
+                        RefsEvent::Show(id) => this.jump(*id, cx),
+                    }),
+                );
+            self.refs = Some(refs);
+        }
+    }
+
+    /// Shows commit `id`: selects its row when it is in the list, else shows
+    /// it in the pane alone (a stash is not on any branch).
+    fn jump(&mut self, id: ObjectId, cx: &mut Context<Self>) {
+        self.pane = Pane::Commit;
+        if let Some(ix) = self.commits.iter().position(|row| row.id == id) {
+            self.pending_jump = None;
+            self.select(ix, cx);
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
             return;
         }
-        let changes = cx.new(|cx| ChangesPanel::new(self.path.clone(), window, cx));
-        self._subscriptions
-            .push(
-                cx.subscribe(&changes, |this, _, event: &ChangesEvent, cx| match event {
-                    ChangesEvent::Committed => this.reload_history(cx),
-                }),
-            );
-        // Redraw the tab's count and the branch when the status changes.
-        self._subscriptions
-            .push(cx.observe(&changes, |_, _, cx| cx.notify()));
-        self.changes = Some(changes);
+        self.selected = None;
+        self.pending_jump = self.loading.then_some(id);
+        self.panel.update(cx, |panel, cx| panel.show(id, cx));
+        cx.notify();
     }
 
     /// Runs a fetch, pull or push in the background, then reloads the
@@ -286,6 +340,14 @@ impl RepoView {
                         }
                     })),
             )
+            .child(
+                Button::new("toggle-terminal")
+                    .icon(Icon::empty().path("icons/square-terminal.svg"))
+                    .ghost()
+                    .selected(self.show_terminal)
+                    .tooltip("Terminal (Ctrl+`)")
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))),
+            )
     }
 
     /// The result of the last fetch, pull or push, under the header.
@@ -321,14 +383,6 @@ impl RepoView {
         )
     }
 
-    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.tab = tab;
-        if tab == Tab::Changes {
-            self.refresh(cx);
-        }
-        cx.notify();
-    }
-
     /// Walks the history on its own thread and appends each chunk as it arrives.
     /// Dropping the returned task closes the channel, which stops the thread.
     fn load(path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
@@ -354,7 +408,17 @@ impl RepoView {
                             // Open on the checked-out commit: the worktrees of a
                             // repo share one history, and its newest commit is
                             // the same in each of them.
-                            if this.selected.is_none()
+                            if let Some(want) = this.pending_jump
+                                && let Some(ix) =
+                                    this.commits[start..].iter().position(|r| r.id == want)
+                            {
+                                // A ref clicked while loading: its commit came.
+                                this.pending_jump = None;
+                                this.select(start + ix, cx);
+                                this.scroll
+                                    .scroll_to_item(start + ix, ScrollStrategy::Center);
+                            } else if this.selected.is_none()
+                                && this.pending_jump.is_none()
                                 && let Some(head) = head
                             {
                                 this.select(start + head, cx);
@@ -373,7 +437,10 @@ impl RepoView {
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 // HEAD was past the end of the list: start at the top.
-                if this.selected.is_none() && !this.commits.is_empty() {
+                if this.selected.is_none()
+                    && this.pending_jump.take().is_none()
+                    && !this.commits.is_empty()
+                {
                     this.select(0, cx);
                 }
                 cx.notify();
@@ -387,9 +454,55 @@ impl RepoView {
             return;
         };
         self.selected = Some(ix);
+        self.pane = Pane::Commit;
         self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
+    }
+
+    /// Shows or hides the terminal under the columns. Showing it gives it the keys.
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_terminal = !self.show_terminal;
+        if self.show_terminal {
+            let terminal = match &self.terminal {
+                Some(terminal) => terminal.clone(),
+                None => {
+                    let terminal = cx.new(|cx| TerminalView::new(self.path.clone(), cx));
+                    self._subscriptions.push(cx.subscribe_in(
+                        &terminal,
+                        window,
+                        |this, _, event: &TerminalEvent, window, cx| match event {
+                            TerminalEvent::Close => {
+                                this.show_terminal = false;
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            }
+                        },
+                    ));
+                    self.terminal = Some(terminal.clone());
+                    terminal
+                }
+            };
+            let handle = terminal.read(cx).focus_handle();
+            window.focus(&handle, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Ctrl+` anywhere in the repo view, as in VS Code.
+    fn on_root_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = &event.keystroke;
+        if keys.key == "`" && keys.modifiers.control {
+            cx.stop_propagation();
+            self.toggle_terminal(window, cx);
+        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -418,15 +531,11 @@ impl RepoView {
             .filter(|s| s.upstream.is_some())
             .map_or((0, 0), |s| (s.ahead, s.behind));
         let actions = self.render_actions(ahead as usize, behind as usize, cx);
-        let change_count = self
-            .changes
-            .as_ref()
-            .map_or(0, |c| c.read(cx).change_count());
         let theme = cx.theme();
-        let count = match self.tab {
-            Tab::History if self.loading => format!("{} commits, loading…", self.commits.len()),
-            Tab::History => format!("{} commits", self.commits.len()),
-            Tab::Changes => String::new(),
+        let count = if self.loading {
+            format!("{} commits, loading…", self.commits.len())
+        } else {
+            format!("{} commits", self.commits.len())
         };
         // The live branch from `git status`, once read; the sidebar's until then.
         let branch: Option<SharedString> = match &status {
@@ -437,28 +546,6 @@ impl RepoView {
                 .or_else(|| Some("detached".into())),
             None => self.branch.clone(),
         };
-        let tabs = h_flex()
-            .gap_1()
-            .child(
-                Button::new("tab-history")
-                    .label("History")
-                    .ghost()
-                    .small()
-                    .selected(self.tab == Tab::History)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::History, cx))),
-            )
-            .child(
-                Button::new("tab-changes")
-                    .label(if change_count > 0 {
-                        format!("Changes ({change_count})")
-                    } else {
-                        "Changes".into()
-                    })
-                    .ghost()
-                    .small()
-                    .selected(self.tab == Tab::Changes)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Changes, cx))),
-            );
         h_flex()
             .flex_none()
             .gap_3()
@@ -485,7 +572,6 @@ impl RepoView {
             })
             .child(actions)
             .child(div().flex_1())
-            .child(tabs)
             .child(
                 div()
                     .text_sm()
@@ -507,20 +593,26 @@ impl RepoView {
             .border_color(theme.border)
             .child(div().flex_none().w(graph_width(self.graph_lanes)))
             .child(div().flex_1().child("Description"))
-            .child(div().w(px(160.)).child("Author"))
-            .child(div().w(px(72.)).child("Commit"))
-            .child(div().w(px(120.)).child("Date"))
+            .child(div().flex_none().w(px(110.)).child("Author"))
+            .child(div().flex_none().w(px(72.)).child("Commit"))
+            .child(div().flex_none().w(px(120.)).child("Date"))
     }
 
-    fn render_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_rows(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
+        let selection = selection_color(self.focus.is_focused(window), &theme);
         let lanes = self.graph_lanes;
         range
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
             .map(|(ix, row)| {
                 let selected = self.selected == Some(ix);
                 let ring_fill = if selected {
-                    theme.list_active
+                    selection
                 } else {
                     theme.background
                 };
@@ -531,7 +623,7 @@ impl RepoView {
                     .px_4()
                     .gap_3()
                     .text_sm()
-                    .when(selected, |el| el.bg(theme.list_active))
+                    .when(selected, |el| el.bg(selection))
                     .when(!selected, |el| el.hover(|style| style.bg(theme.list_hover)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&this.focus, cx);
@@ -542,25 +634,39 @@ impl RepoView {
                         h_flex()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .gap_1()
-                            .children(row.refs.iter().map(|label| {
-                                let color = match label.kind {
-                                    RefKind::Head => theme.blue,
-                                    RefKind::LocalBranch => theme.success,
-                                    RefKind::RemoteBranch => theme.info,
-                                    RefKind::Tag => theme.warning,
-                                };
-                                div()
-                                    .flex_none()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .bg(color.opacity(0.15))
-                                    .text_color(color)
-                                    .child(label.name.clone())
-                            }))
+                            // The badges take at most half the cell, so the
+                            // summary still shows in a narrow column.
+                            .when(!row.refs.is_empty(), |el| {
+                                el.child(
+                                    h_flex()
+                                        .flex_shrink(1.)
+                                        .min_w_0()
+                                        .max_w(relative(0.5))
+                                        .overflow_hidden()
+                                        .gap_1()
+                                        .children(row.refs.iter().map(|label| {
+                                            let color = match label.kind {
+                                                RefKind::Head => theme.blue,
+                                                RefKind::LocalBranch => theme.success,
+                                                RefKind::RemoteBranch => theme.info,
+                                                RefKind::Tag => theme.warning,
+                                            };
+                                            div()
+                                                .flex_none()
+                                                .px_1()
+                                                .rounded_sm()
+                                                .text_xs()
+                                                .bg(color.opacity(0.15))
+                                                .text_color(color)
+                                                .child(label.name.clone())
+                                        })),
+                                )
+                            })
                             .child(
                                 div()
+                                    .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .when(row.head, |el| el.font_weight(FontWeight::BOLD))
@@ -569,19 +675,22 @@ impl RepoView {
                     )
                     .child(
                         div()
-                            .w(px(160.))
+                            .flex_none()
+                            .w(px(110.))
                             .truncate()
                             .text_color(theme.muted_foreground)
                             .child(row.author.clone()),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .w(px(72.))
                             .text_color(theme.muted_foreground)
                             .child(row.short_id.clone()),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .w(px(120.))
                             .text_color(theme.muted_foreground)
                             .child(row.date.clone()),
@@ -592,19 +701,68 @@ impl RepoView {
     }
 }
 
+impl RepoView {
+    /// The diff of the selected local file, with a button to move it to the other side.
+    fn render_local_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let Some(changes) = self.changes.clone() else {
+            return div().into_any_element();
+        };
+        let Some(staged) = changes.read(cx).selection().map(|(staged, _)| staged) else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("Select a changed file to see its diff.")
+                .into_any_element();
+        };
+        let (label, color, action) = if staged {
+            ("Staged", theme.success, "Unstage file")
+        } else {
+            ("Unstaged", theme.warning, "Stage file")
+        };
+        let diff = changes.read(cx).diff();
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .px_1p5()
+                            .rounded_sm()
+                            .text_xs()
+                            .bg(color.opacity(0.15))
+                            .text_color(color)
+                            .child(label),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("toggle-stage")
+                            .label(action)
+                            .outline()
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
+                                changes.update(cx, |c, cx| c.toggle_selected(cx));
+                            }),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(diff))
+            .into_any_element()
+    }
+}
+
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_changes(window, cx);
-        if self.tab == Tab::Changes
-            && let Some(changes) = self.changes.clone()
-        {
-            return v_flex()
-                .size_full()
-                .child(self.render_header(cx))
-                .children(self.render_notice(cx))
-                .child(div().flex_1().min_h_0().child(changes))
-                .into_any_element();
-        }
+        self.ensure_panels(window, cx);
         let body = if let Some(err) = self.error.clone() {
             div()
                 .p_4()
@@ -615,7 +773,7 @@ impl Render for RepoView {
             uniform_list(
                 "commits",
                 self.commits.len(),
-                cx.processor(|this, range, _, cx| this.render_rows(range, cx)),
+                cx.processor(|this, range, window, cx| this.render_rows(range, window, cx)),
             )
             .track_scroll(&self.scroll)
             .size_full()
@@ -627,22 +785,57 @@ impl Render for RepoView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_columns(cx))
             .child(div().flex_1().min_h_0().child(body));
+        let pane = match self.pane {
+            Pane::Commit => self.panel.clone().into_any_element(),
+            Pane::Local => self.render_local_pane(cx),
+        };
+        let middle = v_resizable("repo-split")
+            .child(
+                resizable_panel()
+                    .size(px(380.))
+                    .size_range(px(120.)..px(2000.))
+                    .child(list),
+            )
+            .child(resizable_panel().child(pane));
+        let refs = self
+            .refs
+            .clone()
+            .map_or_else(|| div().into_any_element(), |r| r.into_any_element());
+        let changes = self
+            .changes
+            .clone()
+            .map_or_else(|| div().into_any_element(), |c| c.into_any_element());
+        let columns = h_resizable("repo-columns")
+            .child(
+                resizable_panel()
+                    .size(px(220.))
+                    .size_range(px(160.)..px(600.))
+                    .child(refs),
+            )
+            .child(resizable_panel().child(middle))
+            .child(
+                resizable_panel()
+                    .size(px(300.))
+                    .size_range(px(240.)..px(800.))
+                    .child(changes),
+            );
+        let body = match self.terminal.clone().filter(|_| self.show_terminal) {
+            Some(terminal) => v_resizable("repo-terminal")
+                .child(resizable_panel().child(columns))
+                .child(
+                    resizable_panel()
+                        .size(px(260.))
+                        .size_range(px(80.)..px(2000.))
+                        .child(terminal),
+                )
+                .into_any_element(),
+            None => columns.into_any_element(),
+        };
         v_flex()
             .size_full()
+            .on_key_down(cx.listener(Self::on_root_key_down))
             .child(self.render_header(cx))
             .children(self.render_notice(cx))
-            .child(
-                div().flex_1().min_h_0().child(
-                    v_resizable("repo-split")
-                        .child(
-                            resizable_panel()
-                                .size(px(380.))
-                                .size_range(px(120.)..px(2000.))
-                                .child(list),
-                        )
-                        .child(resizable_panel().child(self.panel.clone())),
-                ),
-            )
-            .into_any_element()
+            .child(div().flex_1().min_h_0().child(body))
     }
 }

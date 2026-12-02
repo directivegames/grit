@@ -19,6 +19,8 @@ pub struct CommitPanel {
     selected_file: Option<usize>,
     diff: Entity<DiffView>,
     files_scroll: UniformListScrollHandle,
+    /// The file list's focus: arrow keys move through the files while it has it.
+    files_focus: FocusHandle,
     /// The latest load. Replacing it drops, and so cancels, the one before.
     _details_task: Option<Task<()>>,
     _diff_task: Option<Task<()>>,
@@ -31,7 +33,8 @@ impl CommitPanel {
             details: None,
             error: None,
             selected_file: None,
-            diff: cx.new(|_| DiffView::new()),
+            diff: cx.new(DiffView::new),
+            files_focus: cx.focus_handle(),
             files_scroll: UniformListScrollHandle::new(),
             _details_task: None,
             _diff_task: None,
@@ -148,8 +151,36 @@ impl CommitPanel {
             .when(!parents.is_empty(), |el| el.child(meta("Parents", parents)))
     }
 
-    fn render_files(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn on_files_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let count = self.details.as_ref().map_or(0, |d| d.files.len());
+        if count == 0 {
+            return;
+        }
+        let last = count - 1;
+        let current = self.selected_file.unwrap_or(0);
+        let next = match event.keystroke.key.as_str() {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "pageup" => current.saturating_sub(10),
+            "pagedown" => (current + 10).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.files_scroll
+            .scroll_to_item(next, ScrollStrategy::Nearest);
+        self.select_file(next, cx);
+    }
+
+    fn render_files(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
+        let focused = self.files_focus.is_focused(window);
         let Some(details) = self.details.as_ref() else {
             return Vec::new();
         };
@@ -168,6 +199,7 @@ impl CommitPanel {
                     color,
                     &file.path,
                     self.selected_file == Some(ix),
+                    focused,
                     &theme,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.select_file(ix, cx)))
@@ -203,7 +235,7 @@ impl Render for CommitPanel {
         let files = uniform_list(
             "files",
             file_count,
-            cx.processor(|this, range, _, cx| this.render_files(range, cx)),
+            cx.processor(|this, range, window, cx| this.render_files(range, window, cx)),
         )
         .track_scroll(&self.files_scroll)
         .size_full();
@@ -220,6 +252,8 @@ impl Render for CommitPanel {
                                 .child(
                                     v_flex()
                                         .size_full()
+                                        .track_focus(&self.files_focus)
+                                        .on_key_down(cx.listener(Self::on_files_key_down))
                                         .child(
                                             div()
                                                 .flex_none()

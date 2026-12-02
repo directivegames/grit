@@ -17,16 +17,40 @@ pub struct DiffView {
     diff: Option<FileDiff>,
     error: Option<SharedString>,
     scroll: UniformListScrollHandle,
+    focus: FocusHandle,
 }
 
 impl DiffView {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             title: SharedString::default(),
             diff: None,
             error: None,
             scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
         }
+    }
+
+    /// Arrow keys scroll the diff while it has the focus (after a click in it).
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(FileDiff::Text { lines, .. }) = &self.diff else {
+            return;
+        };
+        let last = lines.len().saturating_sub(1);
+        let offset = self.scroll.0.borrow().base_handle.offset().y;
+        let top = (-offset / px(DIFF_ROW_HEIGHT)).round().max(0.) as usize;
+        let next = match event.keystroke.key.as_str() {
+            "up" => top.saturating_sub(1),
+            "down" => (top + 1).min(last),
+            "pageup" => top.saturating_sub(20),
+            "pagedown" => (top + 20).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.scroll.scroll_to_item_strict(next, ScrollStrategy::Top);
+        cx.notify();
     }
 
     pub fn set(
@@ -148,6 +172,8 @@ impl Render for DiffView {
         };
         v_flex()
             .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key_down))
             .when(!self.title.is_empty(), |el| {
                 el.child(
                     h_flex()
@@ -174,6 +200,7 @@ pub fn file_row(
     color: Hsla,
     path: &str,
     selected: bool,
+    focused: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
     let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
@@ -184,7 +211,7 @@ pub fn file_row(
         .px_2()
         .gap_2()
         .text_sm()
-        .when(selected, |el| el.bg(theme.list_active))
+        .when(selected, |el| el.bg(selection_color(focused, theme)))
         .when(!selected, |el| el.hover(|s| s.bg(theme.list_hover)))
         .child(
             div()
@@ -204,6 +231,15 @@ pub fn file_row(
                 .text_color(theme.muted_foreground)
                 .child(dir.to_string()),
         )
+}
+
+/// A selected row: full colour in the list that has the keys, faint elsewhere.
+pub fn selection_color(focused: bool, theme: &Theme) -> Hsla {
+    if focused {
+        theme.list_active
+    } else {
+        theme.list_active.opacity(0.45)
+    }
 }
 
 /// The title over a diff: the path, with the old path first for a rename.
