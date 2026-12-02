@@ -8,12 +8,14 @@ mod app;
 mod assets;
 mod changes_panel;
 mod commit_panel;
+mod confirm;
 mod diff_view;
 mod graph_view;
 mod refs_panel;
 mod repo_view;
 mod terminal_view;
 mod updater;
+mod zoom;
 
 use gpui_kit::*;
 
@@ -60,7 +62,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("grit".into()),
+                    title: Some(format!("grit {}", env!("CARGO_PKG_VERSION")).into()),
                     ..Default::default()
                 }),
                 ..Default::default()

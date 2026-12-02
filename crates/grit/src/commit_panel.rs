@@ -8,6 +8,8 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
 
 use crate::diff_view::{DiffView, diff_title, file_row};
@@ -107,7 +109,7 @@ impl CommitPanel {
                 .gap_2()
                 .child(
                     div()
-                        .w(px(70.))
+                        .w(upx(70.))
                         .text_color(theme.muted_foreground)
                         .child(label),
                 )
@@ -131,7 +133,7 @@ impl CommitPanel {
                     div()
                         .id("commit-body")
                         .w_full()
-                        .max_h(px(96.))
+                        .max_h(upx(96.))
                         .overflow_y_scroll()
                         .text_color(theme.muted_foreground)
                         .child(body.to_string()),

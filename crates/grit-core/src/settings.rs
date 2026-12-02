@@ -1,0 +1,116 @@
+//! The user's choices that outlive a run: the colour theme and the UI scale.
+//! Saved as `settings.json` next to the repo list.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+/// Smallest and largest UI scale, and the step of one Ctrl+plus or Ctrl+minus.
+pub const MIN_SCALE: f32 = 0.6;
+pub const MAX_SCALE: f32 = 2.0;
+pub const SCALE_STEP: f32 = 0.1;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    /// Light or dark as the system is.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemeChoice,
+    /// 1.0 is the normal size.
+    pub ui_scale: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::System,
+            ui_scale: 1.0,
+        }
+    }
+}
+
+impl Settings {
+    /// The settings file that goes with the repo list in `library_file`.
+    pub fn file_for(library_file: &Path) -> PathBuf {
+        library_file.with_file_name("settings.json")
+    }
+
+    /// Reads the settings. A missing or unreadable file gives the defaults,
+    /// since a bad settings file should never keep grit from starting.
+    pub fn load(file: &Path) -> Self {
+        let mut settings: Settings = fs::read_to_string(file)
+            .ok()
+            // Notepad and PowerShell on Windows start UTF-8 files with a BOM.
+            .and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default();
+        settings.ui_scale = clamp_scale(settings.ui_scale);
+        settings
+    }
+
+    /// Writes the settings through a temp file, as the repo list is written.
+    pub fn save(&self, file: &Path) -> Result<()> {
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = file.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        fs::rename(&tmp, file).with_context(|| format!("cannot write {}", file.display()))
+    }
+}
+
+/// Keeps a scale in range and on a step, so repeated steps land on round numbers.
+pub fn clamp_scale(scale: f32) -> f32 {
+    if !scale.is_finite() {
+        return 1.0;
+    }
+    let stepped = (scale / SCALE_STEP).round() * SCALE_STEP;
+    stepped.clamp(MIN_SCALE, MAX_SCALE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_load_and_defaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = Settings::file_for(&tmp.path().join("library.json"));
+        assert_eq!(file, tmp.path().join("settings.json"));
+        assert_eq!(Settings::load(&file), Settings::default());
+
+        let settings = Settings {
+            theme: ThemeChoice::Dark,
+            ui_scale: 1.2,
+        };
+        settings.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), settings);
+
+        fs::write(&file, "\u{feff}{\"theme\": \"light\"}").unwrap();
+        assert_eq!(Settings::load(&file).theme, ThemeChoice::Light);
+        fs::write(&file, "{ not json").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        fs::write(&file, r#"{"ui_scale": 9}"#).unwrap();
+        assert_eq!(Settings::load(&file).ui_scale, MAX_SCALE);
+    }
+
+    #[test]
+    fn scale_steps_stay_round() {
+        let mut scale = 1.0;
+        for _ in 0..3 {
+            scale = clamp_scale(scale + SCALE_STEP);
+        }
+        assert!((scale - 1.3).abs() < 1e-6, "{scale}");
+        assert_eq!(clamp_scale(0.1), MIN_SCALE);
+        assert_eq!(clamp_scale(f32::NAN), 1.0);
+    }
+}

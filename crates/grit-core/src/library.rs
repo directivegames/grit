@@ -140,6 +140,22 @@ impl Library {
         Ok(Added::Group { path, found, new })
     }
 
+    /// Scans every group's folder again, as if each were dropped again, so
+    /// repos added or removed on disk show up. A group whose folder is gone
+    /// or now holds no repos is left as it was. Returns the scans that failed.
+    pub fn rescan(&mut self) -> Vec<String> {
+        let groups: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| matches!(e, Entry::Group { .. }))
+            .map(|e| e.path().to_path_buf())
+            .collect();
+        groups
+            .iter()
+            .filter_map(|path| self.add(path).err().map(|err| format!("{err:#}")))
+            .collect()
+    }
+
     /// Removes the top-level entry at `path`. Returns false when there is none.
     pub fn remove(&mut self, path: &Path) -> bool {
         let before = self.entries.len();
@@ -206,6 +222,16 @@ mod tests {
             }
         );
         assert_eq!(lib.entries.len(), 1, "dropping the folder again rescans it");
+
+        mk_repo(&root.join("sub").join("d"));
+        assert!(lib.rescan().is_empty());
+        assert!(
+            lib.contains_repo(&root.join("sub").join("d")),
+            "rescan finds new repos"
+        );
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(lib.rescan().len(), 1, "a missing folder is reported");
+        assert!(lib.contains_repo(&root.join("a")), "and its group is kept");
 
         assert!(lib.remove(&root));
         assert!(lib.entries.is_empty());

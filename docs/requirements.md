@@ -44,6 +44,13 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Refs tree, as in Fork: a filter box, then Branches (the current one ticked and bold), Remotes (GitHub icon for GitHub) with their branches, Tags, Stashes and Submodules. Names with `/` fold into folders. Clicking a branch, tag or stash selects its commit in the history, or shows it in the pane when it is not in the list. The filter matches every section, opens what it finds and hides empty sections | `crates/grit-core/src/refs.rs`, `crates/grit/src/refs_panel.rs` |
 | Repo list: a filter box above the tree. It keeps repos and worktrees whose names match, and everything in a folder whose name matches, with all rows open. The open repo or worktree has a blue bar at its edge and a blue, bold name | `crates/grit/src/app.rs` |
 | Arrow keys go to the list that has the focus, which is the one clicked last: the repo tree, the refs tree, the history, a commit's files, the local changes (unstaged then staged as one list) or a diff (scrolls). A list that does not have the focus shows its selection faint | `crates/grit/src/repo_view.rs`, `crates/grit/src/commit_panel.rs`, `crates/grit/src/changes_panel.rs`, `crates/grit/src/diff_view.rs` |
+| Branches from the refs tree: double-click a local or remote branch to check it out (a remote one gets a local branch that tracks it), after a confirmation; right-click a branch to check it out or merge it into the checked-out branch | `crates/grit-core/src/branch.rs`, `crates/grit/src/refs_panel.rs`, `crates/grit/src/repo_view.rs` |
+| Tags: right-click a commit to tag it (lightweight, or annotated with a message); right-click a tag to delete it, push it, or delete it from the remote. Deleting asks first | `crates/grit-core/src/branch.rs`, `crates/grit/src/repo_view.rs` |
+| Local changes: pick several files (Ctrl or Cmd click, Shift click, Ctrl+A) and stage, unstage or discard them together. Discarding asks first; it restores tracked files and deletes untracked ones (Delete key or the undo button) | `crates/grit-core/src/status.rs`, `crates/grit/src/changes_panel.rs` |
+| Light and dark theme, following the system until picked with the button above the repo list | `crates/grit/src/zoom.rs`, `crates/grit/src/app.rs` |
+| UI scale: Ctrl or Cmd with plus, minus and zero. Saved with the theme in `settings.json` next to the repo list | `crates/grit-core/src/settings.rs`, `crates/grit/src/zoom.rs` |
+| A button above the repo list scans every added folder again and reads every repo's worktrees again | `crates/grit-core/src/library.rs`, `crates/grit/src/app.rs` |
+| The window title shows the version | `crates/grit/src/main.rs` |
 | Terminal under the repo view, shown and hidden by a header button or Ctrl+`: the user's shell (PowerShell, or pwsh when installed, on Windows; the login shell elsewhere) in the work folder, on a pseudo-terminal. Colours, scrollback by the wheel, paste (Ctrl+Shift+V), typed text through the input method. Each work folder keeps its own shell while grit runs; Enter or the restart button starts it again after it exits | `crates/grit/src/terminal_view.rs` |
 
 ## Not done yet
@@ -51,8 +58,8 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 - Graph: moving lanes left when a column frees up, and colours that follow a branch name rather than a lane.
 - Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
 - Diff against another parent of a merge commit.
-- Staging or discarding single hunks and lines; discarding changes.
-- Actions in the refs tree: check out, create, rename and delete branches, apply or drop a stash.
+- Staging or discarding single hunks and lines.
+- Actions in the refs tree: create, rename and delete branches, apply or drop a stash.
 - Terminal: selecting and copying text with the mouse, clickable links, more than one terminal per work folder.
 - Refreshing when a repo changes on disk while the window stays in front.
 - Code signing (Windows Authenticode, macOS Developer ID and notarization).

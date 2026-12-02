@@ -3,6 +3,18 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.2.0 (2026-12-03)
+
+- Double-click a branch, local or remote, to check it out, after a confirmation. A remote branch gets a local branch that tracks it.
+- Right-click a branch to merge it into the checked-out branch.
+- Tags: create one on a commit (right-click it), delete one, push one, or delete one from the remote.
+- Pick several changed files (Ctrl or Cmd click, Shift click, Ctrl+A) and stage, unstage or discard them together. Discarding asks first.
+- A dark theme, following the system until you pick one with the new button above the repo list.
+- Ctrl or Cmd with plus, minus and zero scale the whole window. grit remembers the size and the theme.
+- A button above the repo list scans the added folders again.
+- The window title shows the version.
+- Fixed: typing in the built-in terminal did nothing on Windows.
+
 ## 0.1.0 (2026-12-03)
 
 The first release.

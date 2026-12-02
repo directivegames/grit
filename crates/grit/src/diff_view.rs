@@ -6,6 +6,8 @@ use std::ops::Range;
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::zoom::upx;
 use grit_core::diff::{FileDiff, LineKind};
 
 const DIFF_ROW_HEIGHT: f32 = 20.;
@@ -38,7 +40,9 @@ impl DiffView {
         };
         let last = lines.len().saturating_sub(1);
         let offset = self.scroll.0.borrow().base_handle.offset().y;
-        let top = (-offset / px(DIFF_ROW_HEIGHT)).round().max(0.) as usize;
+        let top = (f32::from(-offset) / f32::from(upx(DIFF_ROW_HEIGHT)))
+            .round()
+            .max(0.) as usize;
         let next = match event.keystroke.key.as_str() {
             "up" => top.saturating_sub(1),
             "down" => (top + 1).min(last),
@@ -89,7 +93,7 @@ impl DiffView {
         let number = |n: Option<u32>| {
             div()
                 .flex_none()
-                .w(px(48.))
+                .w(upx(48.))
                 .pr_2()
                 .text_right()
                 .text_color(theme.muted_foreground)
@@ -111,11 +115,11 @@ impl DiffView {
                 };
                 h_flex()
                     .w_full()
-                    .h(px(DIFF_ROW_HEIGHT))
+                    .h(upx(DIFF_ROW_HEIGHT))
                     .when_some(bg, |el, bg| el.bg(bg))
                     .child(number(line.old_no))
                     .child(number(line.new_no))
-                    .child(div().flex_none().w(px(14.)).text_color(fg).child(mark))
+                    .child(div().flex_none().w(upx(14.)).text_color(fg).child(mark))
                     .child(
                         div()
                             .min_w_0()
@@ -207,7 +211,7 @@ pub fn file_row(
     h_flex()
         .id(id)
         .w_full()
-        .h(px(FILE_ROW_HEIGHT))
+        .h(upx(FILE_ROW_HEIGHT))
         .px_2()
         .gap_2()
         .text_sm()
@@ -216,7 +220,7 @@ pub fn file_row(
         .child(
             div()
                 .flex_none()
-                .w(px(16.))
+                .w(upx(16.))
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
                 .text_color(color)

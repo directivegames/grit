@@ -1,5 +1,6 @@
 //! grit's git and storage layer. Knows nothing about the UI.
 
+pub mod branch;
 pub mod diff;
 pub mod graph;
 pub mod library;
@@ -7,6 +8,7 @@ pub mod refs;
 pub mod remote;
 pub mod repo;
 pub mod scan;
+pub mod settings;
 pub mod status;
 pub mod update;
 

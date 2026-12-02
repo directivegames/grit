@@ -46,6 +46,8 @@ grit D:\code
 
 Type in the filter box above the list to find a repo or worktree by name. Right-click a top-level row and choose **Remove from grit** to stop tracking it. Nothing on disk is deleted.
 
+The refresh button above the list scans the added folders again and picks up repos and worktrees created or removed since.
+
 ## What you can do
 
 **Browse history**
@@ -57,11 +59,17 @@ Type in the filter box above the list to find a repo or worktree by name. Right-
 
 - The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders.
 - Click a ref to jump to its commit. The filter box searches every section.
+- Double-click a branch to check it out. A remote branch gets a local branch of the same name that tracks it. grit asks before it switches.
+- Right-click a branch to check it out or merge it into the branch you are on.
+- Right-click a commit and choose **Create tag here** to tag it. Add a message for an annotated tag.
+- Right-click a tag to delete it, push it to the remote, or delete it from the remote.
 
 **Local changes and committing**
 
 - See unstaged and staged files, and click a file to see its diff.
-- Stage or unstage a file with a double-click or its button, or stage and unstage everything at once.
+- Pick several files with Ctrl-click (⌘-click on macOS) or Shift-click, or all of them with Ctrl+A.
+- Stage or unstage the picked files with a double-click, their button, Space or Enter, or stage and unstage everything at once.
+- Discard the picked files' changes with the undo button or the Delete key. grit asks first: tracked files go back to their last version and untracked files are deleted, and this cannot be undone.
 - Commit or amend. Your git hooks and commit signing run just as they do in a terminal.
 
 **Working with remotes**
@@ -77,12 +85,21 @@ Type in the filter box above the list to find a repo or worktree by name. Right-
 
 grit reads the repo again when you switch back to its window, so changes you made elsewhere show up.
 
+**Look and size**
+
+- grit follows the system's light or dark mode. The sun and moon button above the repo list picks one for good.
+- Ctrl and plus or minus (⌘ on macOS) make everything bigger or smaller; Ctrl+0 goes back to normal. grit remembers the size.
+
 ## Keyboard shortcuts
 
 | Keys | What it does |
 | --- | --- |
 | Up, Down, Page Up, Page Down, Home, End | Move through the list you clicked last: repos, refs, commits, a commit's files, or local changes. In a diff, they scroll. |
+| Ctrl-click, Shift-click, Ctrl+A | Pick several changed files |
+| Space or Enter | Stage or unstage the picked files |
+| Delete | Discard the picked files' changes (asks first) |
 | Ctrl+Enter (⌘Enter on macOS) | Commit |
+| Ctrl and + or − (⌘ on macOS), Ctrl+0 | Bigger, smaller or normal size |
 | Ctrl+` | Show or hide the terminal |
 | Ctrl+Shift+V or Shift+Insert (⌘V on macOS) | Paste in the terminal |
 
@@ -98,20 +115,20 @@ grit --update
 
 ## Where grit keeps its data
 
-grit remembers your repo list in one file:
+grit remembers your repo list in `library.json`, and your theme and size in `settings.json`, both in one folder:
 
-- **Windows:** `%APPDATA%\grit\library.json`
-- **macOS:** `~/Library/Application Support/grit/library.json`
+- **Windows:** `%APPDATA%\grit\`
+- **macOS:** `~/Library/Application Support/grit/`
 
-grit changes a repo only when you stage, unstage, commit, fetch, pull or push, or run commands in its terminal.
+grit changes a repo only when you ask it to: staging, discarding, committing, checking out, merging, tagging, fetching, pulling and pushing, or commands you run in its terminal.
 
 ## Not there yet
 
 These are planned but not done:
 
 - **Diffs:** side-by-side view, and diffs against other parents of a merge.
-- **Staging:** single hunks or lines, and discarding changes.
-- **Branches and stashes:** checking out, creating, renaming or deleting branches, and applying or dropping stashes.
+- **Staging:** single hunks or lines.
+- **Branches and stashes:** creating, renaming or deleting branches, and applying or dropping stashes.
 - **Terminal:** selecting text with the mouse.
 - **Refresh:** picking up changes made on disk while grit stays in front.
 - **Signed builds.**

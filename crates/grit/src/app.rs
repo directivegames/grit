@@ -5,19 +5,24 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::zoom::upx;
 use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
+use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
 
 use crate::repo_view::RepoView;
 use crate::updater::Updater;
+use crate::zoom;
 
 /// What a row in the left pane stands for.
 #[derive(Clone)]
@@ -52,6 +57,13 @@ pub struct GritApp {
     status: Option<SharedString>,
     /// The update offer, shown in the status bar.
     updater: Entity<Updater>,
+    /// Theme and UI scale, saved in `settings_file` when they change.
+    settings: Settings,
+    settings_file: PathBuf,
+    /// The repo list is being scanned again.
+    rescanning: bool,
+    /// The window's own focus, so its shortcuts work before anything is clicked.
+    focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -66,6 +78,10 @@ impl GritApp {
             Ok(library) => (library, None),
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
         };
+        let settings_file = Settings::file_for(&library_file);
+        let settings = Settings::load(&settings_file);
+        zoom::set_scale(settings.ui_scale, cx);
+        zoom::set_theme(settings.theme, window, cx);
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(Updater::new);
@@ -75,6 +91,12 @@ impl GritApp {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh_selected(cx);
+                }
+            }),
+            // Following the system: switch when the system does.
+            cx.observe_window_appearance(window, |this, window, cx| {
+                if this.settings.theme == ThemeChoice::System {
+                    zoom::set_theme(ThemeChoice::System, window, cx);
                 }
             }),
             cx.observe(&tree, |this, tree, cx| this.on_tree_changed(&tree, cx)),
@@ -101,8 +123,13 @@ impl GritApp {
             views: HashMap::new(),
             status,
             updater,
+            settings,
+            settings_file,
+            rescanning: false,
+            focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        window.focus(&this.focus, cx);
         this.rebuild_tree(cx);
         let repos = all_repos(&this.library);
         this.load_worktrees(repos, cx);
@@ -192,6 +219,102 @@ impl GritApp {
             });
         })
         .detach();
+    }
+
+    /// Scans every group's folder again and reads every repo's worktrees
+    /// again, for repos and worktrees added or removed on disk.
+    fn rescan(&mut self, cx: &mut Context<Self>) {
+        if self.rescanning {
+            return;
+        }
+        self.rescanning = true;
+        self.status = Some("Scanning the repo folders again…".into());
+        cx.notify();
+        let mut library = self.library.clone();
+        let task = cx.background_spawn(async move {
+            let errors = library.rescan();
+            let worktrees: Vec<_> = all_repos(&library)
+                .into_iter()
+                .map(|path| {
+                    let list = repo::worktrees(&path).unwrap_or_default();
+                    (path, list)
+                })
+                .collect();
+            (library, errors, worktrees)
+        });
+        cx.spawn(async move |this, cx| {
+            let (library, errors, worktrees) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.rescanning = false;
+                let repos = all_repos(&library).len();
+                this.library = library;
+                this.worktrees = worktrees.into_iter().collect();
+                let mut messages = vec![format!(
+                    "{repos} repo{} tracked",
+                    if repos == 1 { "" } else { "s" }
+                )];
+                messages.extend(errors);
+                if let Err(err) = this.library.save(&this.library_file) {
+                    messages.push(format!("Cannot save the repo list: {err:#}"));
+                }
+                this.status = Some(messages.join(" · ").into());
+                this.rebuild_tree(cx);
+                this.refresh_selected(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn save_settings(&mut self) {
+        if let Err(err) = self.settings.save(&self.settings_file) {
+            self.status = Some(format!("Cannot save the settings: {err:#}").into());
+        }
+    }
+
+    /// Switches between the light and the dark theme, and remembers it.
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choice = if cx.theme().is_dark() {
+            ThemeChoice::Light
+        } else {
+            ThemeChoice::Dark
+        };
+        self.settings.theme = choice;
+        zoom::set_theme(choice, window, cx);
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// Window-wide shortcuts, seen before any view so they work wherever the
+    /// focus is: Ctrl or Cmd with plus, minus or zero for a bigger, smaller
+    /// or normal UI, and Ctrl+` for the open repo's terminal.
+    fn on_app_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        if keys.key == "`" && keys.modifiers.control {
+            if let Some(view) = self.selected.as_ref().and_then(|p| self.views.get(p)) {
+                cx.stop_propagation();
+                view.update(cx, |view, cx| view.toggle_terminal(window, cx));
+            }
+            return;
+        }
+        if !(keys.modifiers.control || keys.modifiers.platform) || keys.modifiers.alt {
+            return;
+        }
+        let scale = self.settings.ui_scale;
+        let next = match keys.key.as_str() {
+            "=" | "+" => scale + SCALE_STEP,
+            "-" => scale - SCALE_STEP,
+            "0" => 1.0,
+            _ => return,
+        };
+        cx.stop_propagation();
+        zoom::set_scale(next, cx);
+        let next = zoom::scale();
+        if next != scale {
+            self.settings.ui_scale = next;
+            self.status = Some(format!("Zoom {:.0}%", next * 100.).into());
+            self.save_settings();
+        }
+        cx.notify();
     }
 
     fn remove_entry(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -455,14 +578,39 @@ impl GritApp {
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let (theme_icon, theme_tip) = if theme.is_dark() {
+            ("icons/sun.svg", "Light theme")
+        } else {
+            ("icons/moon.svg", "Dark theme")
+        };
         let header = h_flex()
             .flex_none()
-            .px_3()
-            .py_2()
+            .pl_3()
+            .pr_1()
+            .py_1()
+            .gap_1()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
-            .child("Repositories");
+            .child(div().flex_1().child("Repositories"))
+            .child(
+                Button::new("rescan")
+                    .icon(Icon::empty().path("icons/rotate-cw.svg"))
+                    .ghost()
+                    .xsmall()
+                    .tooltip("Scan the repo folders again")
+                    .loading(self.rescanning)
+                    .disabled(self.rescanning || self.library.entries.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
+            )
+            .child(
+                Button::new("theme")
+                    .icon(Icon::empty().path(theme_icon))
+                    .ghost()
+                    .xsmall()
+                    .tooltip(theme_tip)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
+            );
         if self.library.entries.is_empty() {
             return v_flex()
                 .size_full()
@@ -500,7 +648,7 @@ impl GritApp {
                 }
                 _ => ("icons/folder-solid.svg", folder_color(), false),
             };
-            let indent = px(10. + 14. * entry.depth() as f32);
+            let indent = upx(10. + 14. * entry.depth() as f32);
             // The open work folder: an accent bar at the row's edge, its
             // icon and name in the accent colour and bold.
             let color = if selected { theme.blue } else { color };
@@ -513,7 +661,7 @@ impl GritApp {
                             .left(-indent)
                             .top_0()
                             .bottom_0()
-                            .w(px(3.))
+                            .w(upx(3.))
                             .bg(theme.blue),
                     )
                 })
@@ -595,6 +743,8 @@ impl Render for GritApp {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_app_key))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_paths(paths.paths().to_vec(), cx)
             }))

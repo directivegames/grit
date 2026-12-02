@@ -216,6 +216,48 @@ pub fn unstage_all(repo: &Path) -> Result<()> {
     }
 }
 
+/// Throws away the work-folder changes of unstaged `entries`: tracked files
+/// go back to what is staged, untracked files are deleted. Staged changes
+/// stay. This cannot be undone.
+pub fn discard_unstaged(repo: &Path, entries: &[StatusEntry]) -> Result<()> {
+    let (untracked, tracked): (Vec<&StatusEntry>, Vec<&StatusEntry>) = entries
+        .iter()
+        .partition(|e| e.state == FileState::Untracked);
+    let paths: Vec<String> = tracked.iter().map(|e| e.path.clone()).collect();
+    with_paths(repo, &["restore", "--worktree"], &paths)?;
+    // `git clean` takes no path list from a file, so delete them here. Status
+    // lists untracked files one by one; a folder is a nested repo, left alone.
+    for entry in untracked {
+        if entry.path.ends_with('/') {
+            bail!("{} is a repo of its own: delete it yourself", entry.path);
+        }
+        let file = repo.join(&entry.path);
+        std::fs::remove_file(&file).with_context(|| format!("cannot delete {}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// Throws away staged `entries` and any unstaged changes to the same files:
+/// they go back to HEAD, and files new in the index are deleted. This
+/// cannot be undone.
+pub fn discard_staged(repo: &Path, entries: &[StatusEntry]) -> Result<()> {
+    // A rename restores both sides: the new path goes, the old one comes back.
+    let paths: Vec<String> = entries
+        .iter()
+        .flat_map(|e| std::iter::once(e.path.clone()).chain(e.old_path.clone()))
+        .collect();
+    if has_head(repo) {
+        with_paths(
+            repo,
+            &["restore", "--source=HEAD", "--staged", "--worktree"],
+            &paths,
+        )
+    } else {
+        // Before the first commit every staged file is new.
+        with_paths(repo, &["rm", "--force", "-r", "-q"], &paths)
+    }
+}
+
 /// Commits what is staged with `message`, running the repo's hooks. Returns git's output.
 pub fn commit(repo: &Path, message: &str, amend: bool) -> Result<String> {
     if message.trim().is_empty() {
@@ -548,6 +590,52 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         let count = git(repo, &["rev-list", "--count", "HEAD"], None).unwrap();
         assert_eq!(String::from_utf8_lossy(&count).trim(), "1");
         assert!(status(repo).unwrap().is_clean());
+    }
+
+    #[test]
+    fn discard_unstaged_and_staged_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q", "-b", "main"], None).unwrap();
+        git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
+        git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        git(repo, &["config", "core.autocrlf", "false"], None).unwrap();
+        fs::write(repo.join("a.txt"), "a\n").unwrap();
+        fs::write(repo.join("b.txt"), "b\n").unwrap();
+        stage_all(repo).unwrap();
+        commit(repo, "first", false).unwrap();
+
+        // Unstaged: an edit, a deletion and a new file all go.
+        fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        fs::remove_file(repo.join("b.txt")).unwrap();
+        fs::create_dir_all(repo.join("dir")).unwrap();
+        fs::write(repo.join("dir/new.txt"), "new\n").unwrap();
+        let s = status(repo).unwrap();
+        assert_eq!(s.unstaged.len(), 3);
+        discard_unstaged(repo, &s.unstaged).unwrap();
+        assert!(status(repo).unwrap().is_clean());
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "a\n");
+        assert!(repo.join("b.txt").exists());
+        assert!(!repo.join("dir/new.txt").exists());
+
+        // Staged: an edit with more on top, and a new file.
+        fs::write(repo.join("a.txt"), "staged\n").unwrap();
+        fs::write(repo.join("c.txt"), "c\n").unwrap();
+        stage_all(repo).unwrap();
+        fs::write(repo.join("a.txt"), "staged and more\n").unwrap();
+        let s = status(repo).unwrap();
+        assert_eq!(s.staged.len(), 2);
+        discard_staged(repo, &s.staged).unwrap();
+        assert!(status(repo).unwrap().is_clean());
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "a\n");
+        assert!(!repo.join("c.txt").exists());
+
+        // A staged rename puts the old file back.
+        git(repo, &["mv", "a.txt", "renamed.txt"], None).unwrap();
+        let s = status(repo).unwrap();
+        discard_staged(repo, &s.staged).unwrap();
+        assert!(status(repo).unwrap().is_clean());
+        assert!(repo.join("a.txt").exists());
     }
 
     #[test]

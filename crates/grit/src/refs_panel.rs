@@ -1,6 +1,7 @@
 //! The refs tree beside the commit list, as in Fork: a filter, then
 //! branches, remotes, tags, stashes and submodules. Names with `/` fold into
-//! folders. Clicking a ref shows its commit.
+//! folders. Clicking a ref shows its commit. Double-clicking a branch checks
+//! it out; right-clicking a branch or tag offers what can be done with it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -8,27 +9,60 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::zoom::upx;
 use grit_core::ObjectId;
+use grit_core::branch;
 use grit_core::refs::{self, Refs};
 
-/// Asks the repo view to show a commit.
+/// What the user asked for in the refs tree. The repo view asks before a
+/// change and runs it.
 pub enum RefsEvent {
+    /// Show a commit.
     Show(ObjectId),
+    /// Check out a local branch, or a remote one (`remote` is its remote).
+    Checkout {
+        remote: Option<String>,
+        branch: String,
+    },
+    /// Merge a branch (`feature`, `origin/feature`) into the checked-out one.
+    Merge(String),
+    PushTag(String),
+    DeleteTag {
+        name: String,
+        on_remote: bool,
+    },
 }
 
 #[derive(Clone)]
 enum Node {
     Section,
     Folder,
-    Branch { target: ObjectId, head: bool },
-    Remote { github: bool },
-    RemoteBranch { target: ObjectId },
-    Tag { target: ObjectId },
-    Stash { target: ObjectId },
+    Branch {
+        target: ObjectId,
+        head: bool,
+        name: String,
+    },
+    Remote {
+        github: bool,
+    },
+    RemoteBranch {
+        target: ObjectId,
+        remote: String,
+        name: String,
+    },
+    Tag {
+        target: ObjectId,
+        name: String,
+    },
+    Stash {
+        target: ObjectId,
+    },
     Submodule,
 }
 
@@ -36,8 +70,8 @@ impl Node {
     fn target(&self) -> Option<ObjectId> {
         match self {
             Node::Branch { target, .. }
-            | Node::RemoteBranch { target }
-            | Node::Tag { target }
+            | Node::RemoteBranch { target, .. }
+            | Node::Tag { target, .. }
             | Node::Stash { target } => Some(*target),
             _ => None,
         }
@@ -61,6 +95,8 @@ pub struct RefsPanel {
     folded: HashMap<SharedString, bool>,
     /// The row last reported, so a redraw doesn't report it again.
     shown: Option<SharedString>,
+    /// The remote tags are pushed to, for the tag menu.
+    tag_remote: Option<String>,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -105,6 +141,7 @@ impl RefsPanel {
             nodes: Rc::default(),
             folded: HashMap::new(),
             shown: None,
+            tag_remote: None,
             _load: None,
             _subscriptions: subscriptions,
         };
@@ -115,11 +152,14 @@ impl RefsPanel {
     /// Reads the refs again, for example after a fetch or a commit.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
-        let task =
-            cx.background_spawn(async move { refs::refs(&repo).map_err(|e| format!("{e:#}")) });
+        let task = cx.background_spawn(async move {
+            let refs = refs::refs(&repo).map_err(|e| format!("{e:#}"));
+            (refs, branch::tag_remote(&repo))
+        });
         self._load = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, remote) = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.tag_remote = remote;
                 match result {
                     Ok(refs) => {
                         this.refs = Some(refs);
@@ -130,6 +170,15 @@ impl RefsPanel {
                 this.rebuild(cx);
             });
         }));
+    }
+
+    /// The checked-out branch, if HEAD is on one.
+    fn head_branch(&self) -> Option<String> {
+        let refs = self.refs.as_ref()?;
+        refs.branches
+            .iter()
+            .find(|b| b.is_head)
+            .map(|b| b.name.clone())
     }
 
     fn filtering(&self, cx: &App) -> bool {
@@ -164,6 +213,7 @@ impl RefsPanel {
                 let node = Node::Branch {
                     target: b.target,
                     head: b.is_head,
+                    name: b.name.clone(),
                 };
                 (b.name.clone(), node)
             })
@@ -191,7 +241,14 @@ impl RefsPanel {
                 .branches
                 .iter()
                 .filter(|b| matches(&format!("{}/{}", remote.name, b.name)))
-                .map(|b| (b.name.clone(), Node::RemoteBranch { target: b.target }))
+                .map(|b| {
+                    let node = Node::RemoteBranch {
+                        target: b.target,
+                        remote: remote.name.clone(),
+                        name: b.name.clone(),
+                    };
+                    (b.name.clone(), node)
+                })
                 .collect();
             if filtering && leaves.is_empty() {
                 continue;
@@ -228,7 +285,13 @@ impl RefsPanel {
             .tags
             .iter()
             .filter(|t| matches(&t.name))
-            .map(|t| (t.name.clone(), Node::Tag { target: t.target }))
+            .map(|t| {
+                let node = Node::Tag {
+                    target: t.target,
+                    name: t.name.clone(),
+                };
+                (t.name.clone(), node)
+            })
             .collect();
         let count = tags.len();
         let children = nest("t:", tags, &mut nodes, &|dir| {
@@ -383,6 +446,40 @@ fn nest(
     build(prefix, "", top, nodes, open)
 }
 
+/// A checkout asked for by a double-click, kept until the click comes.
+#[derive(Clone)]
+struct CheckoutRequest {
+    remote: Option<String>,
+    branch: String,
+}
+
+impl CheckoutRequest {
+    fn into_event(self) -> RefsEvent {
+        RefsEvent::Checkout {
+            remote: self.remote,
+            branch: self.branch,
+        }
+    }
+}
+
+/// What a double-click on `node` checks out: a branch that is not the
+/// checked-out one, or a remote branch.
+fn checkout_event(node: &Node) -> Option<CheckoutRequest> {
+    match node {
+        Node::Branch {
+            head: false, name, ..
+        } => Some(CheckoutRequest {
+            remote: None,
+            branch: name.clone(),
+        }),
+        Node::RemoteBranch { remote, name, .. } => Some(CheckoutRequest {
+            remote: Some(remote.clone()),
+            branch: name.clone(),
+        }),
+        _ => None,
+    }
+}
+
 impl Render for RefsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -403,6 +500,11 @@ impl Render for RefsPanel {
                 .into_any_element()
         } else {
             let nodes = self.nodes.clone();
+            let menu_nodes = self.nodes.clone();
+            let panel = cx.entity().downgrade();
+            let menu_panel = panel.clone();
+            let head = self.head_branch();
+            let remote = self.tag_remote.clone();
             tree(&self.tree, move |ix, entry, _selected, _window, cx| {
                 let theme = cx.theme();
                 let item = entry.item();
@@ -419,7 +521,7 @@ impl Render for RefsPanel {
                         .text_color(theme.muted_foreground)
                         .into_any_element()
                 } else {
-                    div().w(px(12.)).into_any_element()
+                    div().w(upx(12.)).into_any_element()
                 };
                 let icon = |path: &'static str, color: Hsla| {
                     Some(Icon::empty().path(path).small().text_color(color))
@@ -450,22 +552,116 @@ impl Render for RefsPanel {
                     }
                     None => (None, false),
                 };
-                let indent = px(6. + 14. * entry.depth() as f32);
-                ListItem::new(ix).pl(indent).child(
-                    h_flex()
-                        .w_full()
-                        .gap_1p5()
-                        .text_sm()
-                        .child(chevron)
-                        .children(icon)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
-                                .child(item.label.clone()),
-                        ),
-                )
+                let indent = upx(6. + 14. * entry.depth() as f32);
+                // Double-click checks out a branch. The tree selects on the
+                // same click, which shows the branch's commit first.
+                let checkout = node.and_then(checkout_event);
+                let panel = panel.clone();
+                ListItem::new(ix)
+                    .pl(indent)
+                    .on_click(move |event, _, cx| {
+                        if event.click_count() == 2
+                            && let Some(request) = checkout.clone()
+                        {
+                            let _ = panel.update(cx, |_, cx| cx.emit(request.into_event()));
+                        }
+                    })
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_1p5()
+                            .text_sm()
+                            .child(chevron)
+                            .children(icon)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                    .child(item.label.clone()),
+                            ),
+                    )
+            })
+            .context_menu(move |_ix, entry, menu, _window, _cx| {
+                let Some(node) = menu_nodes.get(&entry.item().id) else {
+                    return menu;
+                };
+                let item = |label: String, event: Rc<dyn Fn() -> RefsEvent>| {
+                    let panel = menu_panel.clone();
+                    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        let event = event();
+                        let _ = panel.update(cx, |_, cx| cx.emit(event));
+                    })
+                };
+                let merge_label = |name: &str| match &head {
+                    Some(head) => format!("Merge {name} into {head}…"),
+                    None => format!("Merge {name}…"),
+                };
+                match node {
+                    Node::Branch {
+                        head: is_head,
+                        name,
+                        ..
+                    } => {
+                        if *is_head {
+                            return menu;
+                        }
+                        let (a, b) = (name.clone(), name.clone());
+                        menu.item(item(
+                            format!("Check out {name}…"),
+                            Rc::new(move || RefsEvent::Checkout {
+                                remote: None,
+                                branch: a.clone(),
+                            }),
+                        ))
+                        .item(item(
+                            merge_label(name),
+                            Rc::new(move || RefsEvent::Merge(b.clone())),
+                        ))
+                    }
+                    Node::RemoteBranch { remote, name, .. } => {
+                        let full = format!("{remote}/{name}");
+                        let (r, a, b) = (remote.clone(), name.clone(), full.clone());
+                        menu.item(item(
+                            format!("Check out {full}…"),
+                            Rc::new(move || RefsEvent::Checkout {
+                                remote: Some(r.clone()),
+                                branch: a.clone(),
+                            }),
+                        ))
+                        .item(item(
+                            merge_label(&full),
+                            Rc::new(move || RefsEvent::Merge(b.clone())),
+                        ))
+                    }
+                    Node::Tag { name, .. } => {
+                        let (a, b, c) = (name.clone(), name.clone(), name.clone());
+                        let menu = menu.item(item(
+                            format!("Delete {name}…"),
+                            Rc::new(move || RefsEvent::DeleteTag {
+                                name: a.clone(),
+                                on_remote: false,
+                            }),
+                        ));
+                        match &remote {
+                            Some(remote) => menu
+                                .separator()
+                                .item(item(
+                                    format!("Push {name} to {remote}"),
+                                    Rc::new(move || RefsEvent::PushTag(b.clone())),
+                                ))
+                                .item(item(
+                                    format!("Delete {name} from {remote}…"),
+                                    Rc::new(move || RefsEvent::DeleteTag {
+                                        name: c.clone(),
+                                        on_remote: true,
+                                    }),
+                                )),
+                            None => menu,
+                        }
+                    }
+                    _ => menu,
+                }
             })
             .into_any_element()
         };

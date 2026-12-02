@@ -22,6 +22,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::zoom::upx;
+
 const FONT_SIZE: f32 = 13.;
 const LINE_HEIGHT: f32 = 18.;
 const PADDING: f32 = 6.;
@@ -198,6 +200,15 @@ impl TerminalView {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
+        // Typed text arrives through the input handler, input methods included.
+        // Leave those keys alone: on Windows a key whose event is stopped never
+        // becomes a character, so the shell would get nothing.
+        let m = &keys.modifiers;
+        let is_text =
+            keys.key_char.is_some() && !m.control && !m.platform && !(m.alt && cfg!(windows));
+        if is_text && !self.exited {
+            return;
+        }
         cx.stop_propagation();
         if self.exited {
             if keys.key == "enter" {
@@ -206,11 +217,6 @@ impl TerminalView {
             return;
         }
         let Some(session) = &self.session else { return };
-        // Typed text arrives through the input handler, input methods included.
-        let m = &keys.modifiers;
-        if keys.key_char.is_some() && !m.control && !m.platform && !(m.alt && cfg!(windows)) {
-            return;
-        }
         let mode = *session.term.lock().mode();
         let paste = (keys.key == "v" && keys.modifiers.control && keys.modifiers.shift)
             || (keys.key == "insert" && keys.modifiers.shift)
@@ -257,7 +263,7 @@ impl TerminalView {
 
     fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = &self.session else { return };
-        let line_height = px(LINE_HEIGHT);
+        let line_height = upx(LINE_HEIGHT);
         let lines = (event.delta.pixel_delta(line_height).y / line_height).round() as i32;
         if lines == 0 {
             return;
@@ -339,7 +345,7 @@ impl TerminalView {
         let font_id = window.text_system().resolve_font(&base);
         let cell_width = window
             .text_system()
-            .advance(font_id, px(FONT_SIZE), 'm')
+            .advance(font_id, upx(FONT_SIZE), 'm')
             .map_or(px(8.), |size| size.width);
         let focused = self.focus.is_focused(window);
 
@@ -425,7 +431,7 @@ impl TerminalView {
             }
         }
         drop(term);
-        let line_height = px(LINE_HEIGHT);
+        let line_height = upx(LINE_HEIGHT);
         let elements = rows
             .into_iter()
             .map(|(text, runs)| {
@@ -468,10 +474,10 @@ impl Render for TerminalView {
                     let Some((term, sender, size)) = resize else {
                         return;
                     };
-                    let cols = ((bounds.size.width - px(2. * PADDING)) / cell_width)
+                    let cols = ((bounds.size.width - upx(2. * PADDING)) / cell_width)
                         .floor()
                         .max(2.) as u16;
-                    let lines = ((bounds.size.height - px(2. * PADDING)) / px(LINE_HEIGHT))
+                    let lines = ((bounds.size.height - upx(2. * PADDING)) / upx(LINE_HEIGHT))
                         .floor()
                         .max(1.) as u16;
                     if size.get() != (cols, lines) {
@@ -492,10 +498,10 @@ impl Render for TerminalView {
                 .relative()
                 .size_full()
                 .overflow_hidden()
-                .p(px(PADDING))
+                .p(upx(PADDING))
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(FONT_SIZE))
-                .line_height(px(LINE_HEIGHT))
+                .text_size(upx(FONT_SIZE))
+                .line_height(upx(LINE_HEIGHT))
                 .child(measure)
                 .child(v_flex().children(rows))
                 .when(self.exited, |el| {
@@ -594,10 +600,10 @@ impl EntityInputHandler for TerminalView {
         let point = session.term.lock().grid().cursor.point;
         let origin = element_bounds.origin
             + gpui_kit::point(
-                px(PADDING) + self.cell_width * point.column.0 as f32,
-                px(PADDING) + px(LINE_HEIGHT) * point.line.0.max(0) as f32,
+                upx(PADDING) + self.cell_width * point.column.0 as f32,
+                upx(PADDING) + upx(LINE_HEIGHT) * point.line.0.max(0) as f32,
             );
-        Some(Bounds::new(origin, size(self.cell_width, px(LINE_HEIGHT))))
+        Some(Bounds::new(origin, size(self.cell_width, upx(LINE_HEIGHT))))
     }
 
     fn character_index_for_point(

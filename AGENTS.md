@@ -36,6 +36,9 @@ cargo test --workspace --locked
 - **Reads use gix; writes use the git CLI.** Staging, committing, fetch, pull and push go through `grit_core::status::git` so the user's hooks, filters (LFS, line endings), signing, credential helpers and config apply. That helper also sets `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, and on Windows `CREATE_NO_WINDOW`. App code uses it rather than `Command::new("git")`; tests may call git directly to set up a repo.
 - **Paths:** compare them without regard to case on Windows, and normalize them with `scan::normalize` (it uses `dunce`, so no `\\?\` prefixes).
 - **Errors:** `anyhow` in grit-core, with `.with_context` naming the path. The UI shows `format!("{err:#}")`.
+- **Ask before a change that is hard to undo** (discard, checkout, merge, deleting a tag) with `confirm::confirm`, and run git writes from the repo view through `RepoView::run_git`, which shows the result and reloads the history, refs and status.
+- **Sizes scale.** Fixed sizes in the UI go through `zoom::upx`, not `px`, so Ctrl+plus and minus scale them with the text. Window and panel default sizes may stay in `px`.
+- **Keys:** a view that handles text input must not stop the propagation of keys that type text: on Windows a stopped key never becomes a character. Window-wide shortcuts live in `GritApp::on_app_key`.
 - **Panels talk through events.** A panel emits an event (`ChangesEvent`, `RefsEvent`, `TerminalEvent`) and `RepoView` subscribes; panels do not reach into each other.
 
 ## Tests

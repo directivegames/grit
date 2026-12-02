@@ -1,18 +1,25 @@
 //! Local changes: unstaged and staged files and the commit box. The diff of
 //! the selected file is shown by the repo view, under the commit list.
+//!
+//! Files can be picked several at a time, as in a file manager: Ctrl-click
+//! (Cmd-click on macOS) adds or removes one, Shift-click picks a range. The
+//! picked files are staged, unstaged or discarded together.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
+use crate::confirm::{Question, confirm, describe_files};
 use crate::diff_view::{DiffView, diff_title, file_row};
+use crate::zoom::upx;
 
 pub enum ChangesEvent {
     /// HEAD moved, so the commit list must reload.
@@ -27,12 +34,24 @@ enum Side {
     Staged,
 }
 
+impl Side {
+    fn other(self) -> Self {
+        match self {
+            Side::Unstaged => Side::Staged,
+            Side::Staged => Side::Unstaged,
+        }
+    }
+}
+
 pub struct ChangesPanel {
     repo: PathBuf,
     status: Option<Status>,
     error: Option<SharedString>,
-    /// The selected file, by side and path, so it survives a refresh.
+    /// The file whose diff shows, by side and path, so it survives a refresh.
     selected: Option<(Side, String)>,
+    /// The picked files, all on `marked_side`. The selected file is one of them.
+    marked: BTreeSet<String>,
+    marked_side: Side,
     diff: Entity<DiffView>,
     message: Entity<TextareaState>,
     amend: bool,
@@ -63,6 +82,8 @@ impl ChangesPanel {
             status: None,
             error: None,
             selected: None,
+            marked: BTreeSet::new(),
+            marked_side: Side::Unstaged,
             diff: cx.new(DiffView::new),
             message,
             amend: false,
@@ -91,14 +112,17 @@ impl ChangesPanel {
             .map(|(side, path)| (*side == Side::Staged, path.as_str()))
     }
 
-    /// Stages the selected file, or unstages it when it is staged.
+    /// How many files are picked.
+    pub fn marked_count(&self) -> usize {
+        self.marked.len()
+    }
+
+    /// Stages the picked files, or unstages them when they are staged.
     pub fn toggle_selected(&mut self, cx: &mut Context<Self>) {
-        let Some((side, path)) = self.selected.clone() else {
-            return;
-        };
-        match side {
-            Side::Unstaged => self.stage(path, cx),
-            Side::Staged => self.unstage(path, cx),
+        let paths = self.marked_paths();
+        match self.marked_side {
+            Side::Unstaged => self.stage(paths, cx),
+            Side::Staged => self.unstage(paths, cx),
         }
     }
 
@@ -141,52 +165,128 @@ impl ChangesPanel {
         }));
     }
 
-    /// After a refresh: keep the selected file if it is still on its side,
-    /// else pick the first unstaged file, else the first staged one.
+    fn list(&self, side: Side) -> &[StatusEntry] {
+        match (&self.status, side) {
+            (Some(status), Side::Staged) => &status.staged,
+            (Some(status), Side::Unstaged) => &status.unstaged,
+            (None, _) => &[],
+        }
+    }
+
+    /// The picked files, in list order.
+    fn marked_paths(&self) -> Vec<String> {
+        self.list(self.marked_side)
+            .iter()
+            .filter(|e| self.marked.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// The files a row's action works on: the picked files when the row is
+    /// one of them, else the row's file alone.
+    fn targets(&self, side: Side, path: &str) -> Vec<String> {
+        if side == self.marked_side && self.marked.contains(path) {
+            self.marked_paths()
+        } else {
+            vec![path.to_string()]
+        }
+    }
+
+    /// After a refresh: keep the picked files still on their side, and the
+    /// selected file if it is still there, else pick the first unstaged
+    /// file, else the first staged one.
     fn keep_selection(&mut self, cx: &mut Context<Self>) {
-        let Some(status) = &self.status else { return };
-        let still_there = self.selected.as_ref().is_some_and(|(side, path)| {
-            let list = if *side == Side::Staged {
-                &status.staged
-            } else {
-                &status.unstaged
-            };
-            list.iter().any(|e| &e.path == path)
-        });
+        if self.status.is_none() {
+            return;
+        }
+        let on_side: BTreeSet<String> = self
+            .list(self.marked_side)
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        self.marked.retain(|p| on_side.contains(p));
+        let still_there = self
+            .selected
+            .as_ref()
+            .is_some_and(|(side, path)| self.list(*side).iter().any(|e| &e.path == path));
         let next = if still_there {
             self.selected.clone()
         } else {
-            status
-                .unstaged
+            self.list(Side::Unstaged)
                 .first()
                 .map(|e| (Side::Unstaged, e.path.clone()))
                 .or_else(|| {
-                    status
-                        .staged
+                    self.list(Side::Staged)
                         .first()
                         .map(|e| (Side::Staged, e.path.clone()))
                 })
         };
         match next {
-            Some((side, path)) => self.select(side, path, cx),
+            Some((side, path)) => {
+                if side != self.marked_side || self.marked.is_empty() {
+                    self.marked_side = side;
+                    self.marked = BTreeSet::from([path.clone()]);
+                }
+                self.show(side, path, cx);
+            }
             None => {
                 self.selected = None;
+                self.marked.clear();
                 self.diff.update(cx, |d, cx| d.clear(cx));
             }
         }
     }
 
     fn entry(&self, side: Side, path: &str) -> Option<StatusEntry> {
-        let status = self.status.as_ref()?;
-        let list = if side == Side::Staged {
-            &status.staged
-        } else {
-            &status.unstaged
-        };
-        list.iter().find(|e| e.path == path).cloned()
+        self.list(side).iter().find(|e| e.path == path).cloned()
     }
 
+    /// Picks only this file and shows its diff.
     fn select(&mut self, side: Side, path: String, cx: &mut Context<Self>) {
+        self.marked_side = side;
+        self.marked = BTreeSet::from([path.clone()]);
+        self.show(side, path, cx);
+    }
+
+    /// A click on a row: alone, with Ctrl or Cmd to add or remove it, or
+    /// with Shift to pick the range from the selected file.
+    fn click(&mut self, side: Side, path: String, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let same_side = side == self.marked_side && !self.marked.is_empty();
+        if (modifiers.control || modifiers.platform) && same_side {
+            if self.marked.contains(&path) {
+                if self.marked.len() > 1 {
+                    self.marked.remove(&path);
+                    // Keep showing a picked file.
+                    if let Some(first) = self.marked_paths().into_iter().next() {
+                        self.show(side, first, cx);
+                    }
+                }
+            } else {
+                self.marked.insert(path.clone());
+                self.show(side, path, cx);
+            }
+            return;
+        }
+        if modifiers.shift && same_side {
+            let list = self.list(side);
+            let anchor = self
+                .selected
+                .as_ref()
+                .filter(|(s, _)| *s == side)
+                .and_then(|(_, p)| list.iter().position(|e| &e.path == p));
+            let target = list.iter().position(|e| e.path == path);
+            if let (Some(a), Some(b)) = (anchor, target) {
+                let range = a.min(b)..=a.max(b);
+                self.marked = list[range].iter().map(|e| e.path.clone()).collect();
+                cx.notify();
+                return;
+            }
+        }
+        self.select(side, path, cx);
+    }
+
+    /// Shows the diff of one file without changing which files are picked.
+    fn show(&mut self, side: Side, path: String, cx: &mut Context<Self>) {
         let Some(entry) = self.entry(side, &path) else {
             return;
         };
@@ -234,17 +334,97 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    fn stage(&mut self, path: String, cx: &mut Context<Self>) {
-        // The file stays selected, now on the staged side.
-        self.selected = Some((Side::Staged, path.clone()));
-        self.run("Staging…", cx, move |repo| status::stage(&repo, &[path]));
+    /// Moves `paths` to the other side. They stay picked there, and the
+    /// selected file stays selected.
+    fn follow_to_other_side(&mut self, from: Side, paths: &[String]) {
+        let to = from.other();
+        if let Some((side, path)) = &mut self.selected
+            && *side == from
+            && paths.contains(path)
+        {
+            *side = to;
+        }
+        self.marked_side = to;
+        self.marked = paths.iter().cloned().collect();
     }
 
-    fn unstage(&mut self, path: String, cx: &mut Context<Self>) {
-        self.selected = Some((Side::Unstaged, path.clone()));
+    fn stage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.follow_to_other_side(Side::Unstaged, &paths);
+        self.run("Staging…", cx, move |repo| status::stage(&repo, &paths));
+    }
+
+    fn unstage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.follow_to_other_side(Side::Staged, &paths);
         self.run("Unstaging…", cx, move |repo| {
-            status::unstage(&repo, &[path])
+            status::unstage(&repo, &paths)
         });
+    }
+
+    /// Asks, then throws away the changes of the picked files.
+    pub fn discard_marked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let side = self.marked_side;
+        let entries: Vec<StatusEntry> = self
+            .list(side)
+            .iter()
+            .filter(|e| self.marked.contains(&e.path))
+            .cloned()
+            .collect();
+        if entries.is_empty() || self.busy.is_some() {
+            return;
+        }
+        let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+        let untracked = entries
+            .iter()
+            .filter(|e| e.state == FileState::Untracked)
+            .count();
+        let mut body = match side {
+            Side::Unstaged => format!(
+                "The changes to {} that are not staged will be lost.",
+                describe_files(&paths)
+            ),
+            Side::Staged => format!(
+                "All changes to {}, staged and not staged, will be lost. Files new since the last commit are deleted.",
+                describe_files(&paths)
+            ),
+        };
+        if side == Side::Unstaged && untracked > 0 {
+            body.push_str(&format!(
+                " {untracked} untracked file{} will be deleted.",
+                if untracked == 1 { "" } else { "s" }
+            ));
+        }
+        body.push_str(" This cannot be undone.");
+        let title = if paths.len() == 1 {
+            "Discard changes?".to_string()
+        } else {
+            format!("Discard changes to {} files?", paths.len())
+        };
+        let this = cx.entity().downgrade();
+        confirm(
+            Question {
+                title: title.into(),
+                body: body.into(),
+                ok: "Discard".into(),
+                danger: true,
+            },
+            window,
+            cx,
+            move |_, cx| {
+                let entries = entries.clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.run("Discarding…", cx, move |repo| match side {
+                        Side::Unstaged => status::discard_unstaged(&repo, &entries),
+                        Side::Staged => status::discard_staged(&repo, &entries),
+                    });
+                });
+            },
+        );
     }
 
     fn toggle_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -312,14 +492,7 @@ impl ChangesPanel {
     ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let focused = self.list_focus.is_focused(window);
-        let Some(status) = &self.status else {
-            return Vec::new();
-        };
-        let list = if side == Side::Staged {
-            &status.staged
-        } else {
-            &status.unstaged
-        };
+        let list = self.list(side);
         range
             .filter_map(|ix| list.get(ix).map(|e| (ix, e)))
             .map(|(ix, entry)| {
@@ -330,10 +503,7 @@ impl ChangesPanel {
                     FileState::Renamed | FileState::Copied => theme.info,
                     FileState::Conflicted => theme.danger,
                 };
-                let selected = self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|(s, p)| *s == side && p == &entry.path);
+                let picked = side == self.marked_side && self.marked.contains(&entry.path);
                 let path = entry.path.clone();
                 let id = if side == Side::Staged {
                     ("staged", ix)
@@ -351,20 +521,19 @@ impl ChangesPanel {
                     entry.state.letter(),
                     color,
                     &entry.path,
-                    selected,
+                    picked,
                     focused,
                     &theme,
                 )
                 .group("file-row")
-                // Click selects; double-click moves the file to the other list.
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                // Click picks; double-click moves the file (or the picked
+                // files it is one of) to the other list.
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    window.focus(&this.list_focus, cx);
                     if event.click_count() >= 2 {
-                        match side {
-                            Side::Unstaged => this.stage(path.clone(), cx),
-                            Side::Staged => this.unstage(path.clone(), cx),
-                        }
+                        this.move_files(side, &path, cx);
                     } else {
-                        this.select(side, path.clone(), cx);
+                        this.click(side, path.clone(), event.modifiers(), cx);
                         cx.emit(ChangesEvent::FileSelected);
                     }
                 }))
@@ -381,10 +550,7 @@ impl ChangesPanel {
                                 .xsmall()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    match side {
-                                        Side::Unstaged => this.stage(button_path.clone(), cx),
-                                        Side::Staged => this.unstage(button_path.clone(), cx),
-                                    }
+                                    this.move_files(side, &button_path, cx);
                                 })),
                         ),
                 )
@@ -393,20 +559,29 @@ impl ChangesPanel {
             .collect()
     }
 
+    /// Stages or unstages the file at `path`, with the files picked with it.
+    fn move_files(&mut self, side: Side, path: &str, cx: &mut Context<Self>) {
+        let paths = self.targets(side, path);
+        match side {
+            Side::Unstaged => self.stage(paths, cx),
+            Side::Staged => self.unstage(paths, cx),
+        }
+    }
+
     fn render_section(&mut self, side: Side, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        let count = self.status.as_ref().map_or(0, |s| {
-            if side == Side::Staged {
-                s.staged.len()
-            } else {
-                s.unstaged.len()
-            }
-        });
-        let (title, all_label) = match side {
-            Side::Unstaged => ("Unstaged", "Stage all"),
-            Side::Staged => ("Staged", "Unstage all"),
+        let count = self.list(side).len();
+        let (title, all_label, some_label) = match side {
+            Side::Unstaged => ("Unstaged", "Stage all", "Stage"),
+            Side::Staged => ("Staged", "Unstage all", "Unstage"),
         };
         let busy = self.busy.is_some();
+        // With more than one file picked here, buttons for just those.
+        let picked = if side == self.marked_side {
+            self.marked.len()
+        } else {
+            0
+        };
         let list = match side {
             Side::Unstaged => uniform_list(
                 "unstaged",
@@ -433,13 +608,40 @@ impl ChangesPanel {
                     .flex_none()
                     .px_2()
                     .py_1()
-                    .gap_2()
+                    .gap_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .border_b_1()
                     .border_color(theme.border)
                     .child(format!("{title} ({count})"))
                     .child(div().flex_1())
+                    .when(picked > 0, |el| {
+                        el.child(
+                            Button::new(SharedString::from(format!("discard-{title}")))
+                                .icon(Icon::empty().path("icons/undo-2.svg"))
+                                .ghost()
+                                .xsmall()
+                                .tooltip(if picked == 1 {
+                                    "Discard changes (Delete)".to_string()
+                                } else {
+                                    format!("Discard changes to {picked} files (Delete)")
+                                })
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.discard_marked(window, cx)
+                                })),
+                        )
+                    })
+                    .when(picked > 1, |el| {
+                        el.child(
+                            Button::new(SharedString::from(format!("move-picked-{title}")))
+                                .label(format!("{some_label} {picked}"))
+                                .ghost()
+                                .xsmall()
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_selected(cx))),
+                        )
+                    })
                     .child(
                         Button::new(all_label)
                             .label(all_label)
@@ -461,7 +663,7 @@ impl ChangesPanel {
 
     fn render_commit_box(&mut self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        let staged = self.status.as_ref().map_or(0, |s| s.staged.len());
+        let staged = self.list(Side::Staged).len();
         let can_commit = self.busy.is_none() && (staged > 0 || self.amend);
         let label = match (&self.busy, self.amend) {
             (Some(busy), _) => busy.to_string(),
@@ -479,7 +681,7 @@ impl ChangesPanel {
                 el.child(
                     div()
                         .id("action-error")
-                        .max_h(px(120.))
+                        .max_h(upx(120.))
                         .overflow_y_scroll()
                         .text_xs()
                         .text_color(theme.danger)
@@ -509,14 +711,49 @@ impl ChangesPanel {
             )
     }
 
-    /// Up and down walk the unstaged files, then the staged ones, as one list.
-    fn on_list_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(status) = &self.status else { return };
-        let all: Vec<(Side, String)> = status
-            .unstaged
+    /// Up and down walk the unstaged files, then the staged ones, as one
+    /// list. Space or Enter stages or unstages the picked files, Delete
+    /// discards them, and Ctrl+A (Cmd+A) picks every file on their side.
+    fn on_list_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = &event.keystroke;
+        let command = keys.modifiers.control || keys.modifiers.platform;
+        match keys.key.as_str() {
+            "space" | "enter" if !command => {
+                cx.stop_propagation();
+                self.toggle_selected(cx);
+                return;
+            }
+            "delete" | "backspace" => {
+                cx.stop_propagation();
+                self.discard_marked(window, cx);
+                return;
+            }
+            "a" if command => {
+                cx.stop_propagation();
+                self.marked = self
+                    .list(self.marked_side)
+                    .iter()
+                    .map(|e| e.path.clone())
+                    .collect();
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        let all: Vec<(Side, String)> = self
+            .list(Side::Unstaged)
             .iter()
             .map(|e| (Side::Unstaged, e.path.clone()))
-            .chain(status.staged.iter().map(|e| (Side::Staged, e.path.clone())))
+            .chain(
+                self.list(Side::Staged)
+                    .iter()
+                    .map(|e| (Side::Staged, e.path.clone())),
+            )
             .collect();
         if all.is_empty() {
             return;
@@ -527,7 +764,7 @@ impl ChangesPanel {
             .as_ref()
             .and_then(|sel| all.iter().position(|item| item == sel))
             .unwrap_or(0);
-        let next = match event.keystroke.key.as_str() {
+        let next = match keys.key.as_str() {
             "up" => current.saturating_sub(1),
             "down" => (current + 1).min(last),
             "home" => 0,
@@ -536,7 +773,7 @@ impl ChangesPanel {
         };
         cx.stop_propagation();
         let (side, path) = all[next].clone();
-        let unstaged = status.unstaged.len();
+        let unstaged = self.list(Side::Unstaged).len();
         match side {
             Side::Unstaged => self
                 .unstaged_scroll

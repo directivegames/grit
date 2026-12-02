@@ -34,7 +34,7 @@ pub fn push(repo: &Path) -> Result<()> {
     let Some(branch) = current_branch(repo) else {
         bail!("HEAD is detached: check out a branch to push");
     };
-    let Some(remote) = remote_name(repo) else {
+    let Some(remote) = default_remote(repo) else {
         bail!("this repo has no remote to push to");
     };
     git(repo, &["push", "--set-upstream", &remote, &branch], None).map(drop)
@@ -43,7 +43,7 @@ pub fn push(repo: &Path) -> Result<()> {
 /// The web page of the repo's remote, such as `https://github.com/owner/repo`,
 /// or `None` when it has no remote or the remote is not a web host.
 pub fn web_url(repo: &Path) -> Option<String> {
-    let remote = remote_name(repo)?;
+    let remote = default_remote(repo)?;
     let out = git(repo, &["remote", "get-url", &remote], None).ok()?;
     web_url_of(String::from_utf8_lossy(&out).trim())
 }
@@ -111,7 +111,7 @@ fn current_branch(repo: &Path) -> Option<String> {
 }
 
 /// The remote of the checked-out branch, else `origin`, else the only remote.
-fn remote_name(repo: &Path) -> Option<String> {
+pub fn default_remote(repo: &Path) -> Option<String> {
     if let Some(branch) = current_branch(repo)
         && let Ok(out) = git(repo, &["config", &format!("branch.{branch}.remote")], None)
     {

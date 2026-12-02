@@ -2,23 +2,31 @@
 //! in the middle with a commit's or a local file's diff under it, and the
 //! local changes on the right, all on screen at once.
 
+use std::cell::Cell;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use futures::StreamExt as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::zoom::upx;
 use grit_core::ObjectId;
-use grit_core::remote;
 use grit_core::repo::{self, CommitRow, RefKind};
+use grit_core::{branch, remote};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
+use crate::confirm::{Question, confirm};
 use crate::diff_view::selection_color;
 use crate::graph_view::{graph_cell, graph_width};
 use crate::refs_panel::{RefsEvent, RefsPanel};
@@ -80,6 +88,8 @@ pub struct RepoView {
     _load: Task<()>,
     /// The fetch, pull or push running now.
     remote_op: Option<RemoteOp>,
+    /// A git write is running: header buttons and ref actions wait for it.
+    busy: bool,
     _remote_task: Option<Task<()>>,
     /// What the last header action did, or git's error; `true` for an error.
     notice: Option<(SharedString, bool)>,
@@ -120,6 +130,7 @@ impl RepoView {
             terminal: None,
             show_terminal: false,
             remote_op: None,
+            busy: false,
             _remote_task: None,
             notice: None,
             web_url: None,
@@ -174,12 +185,11 @@ impl RepoView {
         }
         if self.refs.is_none() {
             let refs = cx.new(|cx| RefsPanel::new(self.path.clone(), window, cx));
-            self._subscriptions
-                .push(
-                    cx.subscribe(&refs, |this, _, event: &RefsEvent, cx| match event {
-                        RefsEvent::Show(id) => this.jump(*id, cx),
-                    }),
-                );
+            self._subscriptions.push(cx.subscribe_in(
+                &refs,
+                window,
+                |this, _, event: &RefsEvent, window, cx| this.on_refs_event(event, window, cx),
+            ));
             self.refs = Some(refs);
         }
     }
@@ -200,30 +210,41 @@ impl RepoView {
         cx.notify();
     }
 
-    /// Runs a fetch, pull or push in the background, then reloads the
-    /// history (branches moved) and the status (ahead and behind).
+    /// Runs a fetch, pull or push in the background.
     fn run_remote(&mut self, op: RemoteOp, cx: &mut Context<Self>) {
-        if self.remote_op.is_some() {
+        self.run_git(Some(op), op.done().into(), cx, move |path| match op {
+            RemoteOp::Fetch => remote::fetch(path),
+            RemoteOp::Pull => remote::pull(path),
+            RemoteOp::Rebase => remote::pull_rebase(path),
+            RemoteOp::Push => remote::push(path),
+        });
+    }
+
+    /// Runs a git write in the background, one at a time. Then reloads the
+    /// history (branches moved), the refs and the status, and shows `done`
+    /// or git's error under the header.
+    fn run_git(
+        &mut self,
+        op: Option<RemoteOp>,
+        done: SharedString,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&Path) -> anyhow::Result<()> + Send + 'static,
+    ) {
+        if self.busy {
             return;
         }
-        self.remote_op = Some(op);
+        self.busy = true;
+        self.remote_op = op;
         self.notice = None;
         let path = self.path.clone();
-        let task = cx.background_spawn(async move {
-            match op {
-                RemoteOp::Fetch => remote::fetch(&path),
-                RemoteOp::Pull => remote::pull(&path),
-                RemoteOp::Rebase => remote::pull_rebase(&path),
-                RemoteOp::Push => remote::push(&path),
-            }
-            .map_err(|e| format!("{e:#}"))
-        });
+        let task = cx.background_spawn(async move { action(&path).map_err(|e| format!("{e:#}")) });
         self._remote_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.busy = false;
                 this.remote_op = None;
                 this.notice = Some(match result {
-                    Ok(()) => (op.done().into(), false),
+                    Ok(()) => (done, false),
                     Err(err) => (err.into(), true),
                 });
                 this.reload_history(cx);
@@ -232,6 +253,217 @@ impl RepoView {
             });
         }));
         cx.notify();
+    }
+
+    /// The checked-out branch, from the last `git status`.
+    fn head_branch(&self, cx: &App) -> Option<String> {
+        self.changes
+            .as_ref()
+            .and_then(|c| c.read(cx).status()?.branch.clone())
+    }
+
+    /// A request from the refs tree. Changes are asked about first.
+    fn on_refs_event(&mut self, event: &RefsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        match event {
+            RefsEvent::Show(id) => self.jump(*id, cx),
+            RefsEvent::Checkout { remote, branch } => {
+                let (title, body) = match remote {
+                    None => (
+                        format!("Check out {branch}?"),
+                        format!(
+                            "Switches this work folder to {branch}. Git stops if uncommitted changes would be overwritten."
+                        ),
+                    ),
+                    Some(remote) => (
+                        format!("Check out {remote}/{branch}?"),
+                        format!(
+                            "Switches this work folder to the local branch {branch}, made to track {remote}/{branch} if there is none yet. Git stops if uncommitted changes would be overwritten."
+                        ),
+                    ),
+                };
+                let (remote, branch) = (remote.clone(), branch.clone());
+                confirm(
+                    Question {
+                        title: title.into(),
+                        body: body.into(),
+                        ok: "Check out".into(),
+                        danger: false,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let (remote, name) = (remote.clone(), branch.clone());
+                        let done = format!("Checked out {name}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(None, done.into(), cx, move |path| match &remote {
+                                Some(remote) => {
+                                    branch::checkout_remote(path, remote, &name).map(drop)
+                                }
+                                None => branch::checkout(path, &name),
+                            })
+                        });
+                    },
+                );
+            }
+            RefsEvent::Merge(name) => {
+                let head = self
+                    .head_branch(cx)
+                    .unwrap_or_else(|| "the checked-out commit".into());
+                let name = name.clone();
+                confirm(
+                    Question {
+                        title: format!("Merge {name} into {head}?").into(),
+                        body: format!(
+                            "Runs git merge {name}. If the branches conflict, git stops and the conflicted files show in the local changes for you to resolve and commit."
+                        )
+                        .into(),
+                        ok: "Merge".into(),
+                        danger: false,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let name = name.clone();
+                        let done = format!("Merged {name}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(None, done.into(), cx, move |path| {
+                                branch::merge(path, &name)
+                            })
+                        });
+                    },
+                );
+            }
+            RefsEvent::PushTag(name) => {
+                let name = name.clone();
+                self.run_git(None, format!("Pushed tag {name}").into(), cx, move |path| {
+                    branch::push_tag(path, &name)
+                });
+            }
+            RefsEvent::DeleteTag { name, on_remote } => {
+                let on_remote = *on_remote;
+                let (title, body) = if on_remote {
+                    (
+                        format!("Delete {name} from the remote?"),
+                        format!(
+                            "Deletes the tag {name} on the remote, for everyone who fetches from it. The tag in this repo stays."
+                        ),
+                    )
+                } else {
+                    (
+                        format!("Delete tag {name}?"),
+                        format!(
+                            "Deletes the tag {name} in this repo. A copy on a remote stays there."
+                        ),
+                    )
+                };
+                let name = name.clone();
+                confirm(
+                    Question {
+                        title: title.into(),
+                        body: body.into(),
+                        ok: "Delete".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let name = name.clone();
+                        let done = format!("Deleted tag {name}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(None, done.into(), cx, move |path| {
+                                if on_remote {
+                                    branch::delete_remote_tag(path, &name)
+                                } else {
+                                    branch::delete_tag(path, &name)
+                                }
+                            })
+                        });
+                    },
+                );
+            }
+        }
+    }
+
+    /// Asks for a tag name and an optional message, then tags commit row `ix`.
+    fn open_tag_dialog(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.commits.get(ix) else {
+            return;
+        };
+        let target = row.id.to_string();
+        let short = row.short_id.clone();
+        let summary: SharedString = row.summary.clone().into();
+        let title: SharedString = format!("Tag commit {short}").into();
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Tag name, such as v1.2.0"));
+        let message = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Message (optional; makes an annotated tag)")
+        });
+        let view = cx.entity().downgrade();
+        let create: Rc<dyn Fn(&mut App) -> bool> = {
+            let (name, message) = (name.clone(), message.clone());
+            Rc::new(move |cx: &mut App| {
+                let tag = name.read(cx).value().trim().to_string();
+                if tag.is_empty() {
+                    return false;
+                }
+                let text = message.read(cx).value().to_string();
+                let target = target.clone();
+                let done = format!("Tagged {short} as {tag}");
+                let _ = view.update(cx, |this, cx| {
+                    this.run_git(None, done.into(), cx, move |path| {
+                        branch::create_tag(path, &tag, &target, &text)
+                    })
+                });
+                true
+            })
+        };
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                name.update(cx, |input, cx| input.focus(window, cx));
+            }
+            let muted = cx.theme().muted_foreground;
+            let on_ok = create.clone();
+            let on_click = create.clone();
+            dialog
+                .title(title.clone())
+                .w(upx(440.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .truncate()
+                                .child(summary.clone()),
+                        )
+                        .child(Input::new(&name))
+                        .child(Input::new(&message)),
+                )
+                .on_ok(move |_, _, cx| on_ok(cx))
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("tag-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("tag-create")
+                                .label("Create tag")
+                                .primary()
+                                .on_click(move |_, window, cx| {
+                                    if on_click(cx) {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        ),
+                )
+        });
     }
 
     /// Finds the remote's web page in the background, for the website button.
@@ -249,7 +481,7 @@ impl RepoView {
     /// Fetch, pull, rebase and push, with the commits to pull and push in
     /// badges on their buttons, then the folder and the remote's website.
     fn render_actions(&self, ahead: usize, behind: usize, cx: &mut Context<Self>) -> Div {
-        let busy = self.remote_op.is_some();
+        let busy = self.busy;
         let (badge_bg, badge_fg) = {
             let theme = cx.theme();
             (theme.primary, theme.primary_foreground)
@@ -461,7 +693,7 @@ impl RepoView {
     }
 
     /// Shows or hides the terminal under the columns. Showing it gives it the keys.
-    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_terminal = !self.show_terminal;
         if self.show_terminal {
             let terminal = match &self.terminal {
@@ -489,20 +721,6 @@ impl RepoView {
             window.focus(&self.focus, cx);
         }
         cx.notify();
-    }
-
-    /// Ctrl+` anywhere in the repo view, as in VS Code.
-    fn on_root_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let keys = &event.keystroke;
-        if keys.key == "`" && keys.modifiers.control {
-            cx.stop_propagation();
-            self.toggle_terminal(window, cx);
-        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -584,7 +802,7 @@ impl RepoView {
         let theme = cx.theme();
         h_flex()
             .flex_none()
-            .h(px(24.))
+            .h(upx(24.))
             .px_4()
             .gap_3()
             .text_xs()
@@ -593,9 +811,9 @@ impl RepoView {
             .border_color(theme.border)
             .child(div().flex_none().w(graph_width(self.graph_lanes)))
             .child(div().flex_1().child("Description"))
-            .child(div().flex_none().w(px(110.)).child("Author"))
-            .child(div().flex_none().w(px(72.)).child("Commit"))
-            .child(div().flex_none().w(px(120.)).child("Date"))
+            .child(div().flex_none().w(upx(110.)).child("Author"))
+            .child(div().flex_none().w(upx(72.)).child("Commit"))
+            .child(div().flex_none().w(upx(120.)).child("Date"))
     }
 
     fn render_rows(
@@ -607,6 +825,7 @@ impl RepoView {
         let theme = cx.theme().clone();
         let selection = selection_color(self.focus.is_focused(window), &theme);
         let lanes = self.graph_lanes;
+        let view = cx.entity().downgrade();
         range
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
             .map(|(ix, row)| {
@@ -619,7 +838,7 @@ impl RepoView {
                 h_flex()
                     .id(ix)
                     .w_full()
-                    .h(px(ROW_HEIGHT))
+                    .h(upx(ROW_HEIGHT))
                     .px_4()
                     .gap_3()
                     .text_sm()
@@ -629,6 +848,19 @@ impl RepoView {
                         window.focus(&this.focus, cx);
                         this.select(ix, cx);
                     }))
+                    .context_menu({
+                        let view = view.clone();
+                        move |menu, _, _| {
+                            let view = view.clone();
+                            menu.item(PopupMenuItem::new("Create tag here…").on_click(
+                                move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.open_tag_dialog(ix, window, cx)
+                                    });
+                                },
+                            ))
+                        }
+                    })
                     .child(graph_cell(&row.graph, lanes, ring_fill))
                     .child(
                         h_flex()
@@ -676,7 +908,7 @@ impl RepoView {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(110.))
+                            .w(upx(110.))
                             .truncate()
                             .text_color(theme.muted_foreground)
                             .child(row.author.clone()),
@@ -684,14 +916,14 @@ impl RepoView {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(72.))
+                            .w(upx(72.))
                             .text_color(theme.muted_foreground)
                             .child(row.short_id.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .w(px(120.))
+                            .w(upx(120.))
                             .text_color(theme.muted_foreground)
                             .child(row.date.clone()),
                     )
@@ -719,11 +951,19 @@ impl RepoView {
                 .child("Select a changed file to see its diff.")
                 .into_any_element();
         };
-        let (label, color, action) = if staged {
-            ("Staged", theme.success, "Unstage file")
+        // The buttons act on every picked file, not only the one shown.
+        let count = changes.read(cx).marked_count().max(1);
+        let files = if count == 1 {
+            "file".to_string()
         } else {
-            ("Unstaged", theme.warning, "Stage file")
+            format!("{count} files")
         };
+        let (label, color, action) = if staged {
+            ("Staged", theme.success, format!("Unstage {files}"))
+        } else {
+            ("Unstaged", theme.warning, format!("Stage {files}"))
+        };
+        let discard_changes = changes.clone();
         let diff = changes.read(cx).diff();
         v_flex()
             .size_full()
@@ -745,6 +985,16 @@ impl RepoView {
                             .child(label),
                     )
                     .child(div().flex_1())
+                    .child(
+                        Button::new("discard-picked")
+                            .label(format!("Discard {files}…"))
+                            .icon(Icon::empty().path("icons/undo-2.svg"))
+                            .outline()
+                            .xsmall()
+                            .on_click(move |_, window, cx| {
+                                discard_changes.update(cx, |c, cx| c.discard_marked(window, cx));
+                            }),
+                    )
                     .child(
                         Button::new("toggle-stage")
                             .label(action)
@@ -833,7 +1083,6 @@ impl Render for RepoView {
         };
         v_flex()
             .size_full()
-            .on_key_down(cx.listener(Self::on_root_key_down))
             .child(self.render_header(cx))
             .children(self.render_notice(cx))
             .child(div().flex_1().min_h_0().child(body))
