@@ -359,6 +359,9 @@ pub fn git(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>> 
         .args(args)
         // Read-only commands must not take index.lock and block the user's own git.
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // Never wait for a password on a terminal there isn't; a credential
+        // helper (Git Credential Manager, the macOS keychain) still asks in its own window.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {

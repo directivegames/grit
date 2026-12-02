@@ -6,14 +6,37 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use twig_core::remote;
 use twig_core::repo::{self, CommitRow, RefKind};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
 use crate::graph_view::{graph_cell, graph_width};
+
+/// A git command that talks to a remote, run from the header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteOp {
+    Fetch,
+    Pull,
+    Rebase,
+    Push,
+}
+
+impl RemoteOp {
+    fn done(self) -> &'static str {
+        match self {
+            Self::Fetch => "Fetched",
+            Self::Pull => "Pulled",
+            Self::Rebase => "Pulled and rebased",
+            Self::Push => "Pushed",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -45,6 +68,14 @@ pub struct RepoView {
     /// Made on first draw, because its message box needs the window.
     changes: Option<Entity<ChangesPanel>>,
     _load: Task<()>,
+    /// The fetch, pull or push running now.
+    remote_op: Option<RemoteOp>,
+    _remote_task: Option<Task<()>>,
+    /// What the last header action did, or git's error; `true` for an error.
+    notice: Option<(SharedString, bool)>,
+    /// The remote's web page; `None` while unknown or when there is none.
+    web_url: Option<String>,
+    _web_task: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -55,6 +86,7 @@ impl RepoView {
             |n| n.to_string_lossy().into_owned(),
         );
         let panel = cx.new(|cx| CommitPanel::new(path.clone(), cx));
+        let web_task = Self::load_web_url(path.clone(), cx);
         Self {
             _load: Self::load(path.clone(), cx),
             focus: cx.focus_handle(),
@@ -70,6 +102,11 @@ impl RepoView {
             scroll: UniformListScrollHandle::new(),
             tab: Tab::History,
             changes: None,
+            remote_op: None,
+            _remote_task: None,
+            notice: None,
+            web_url: None,
+            _web_task: web_task,
             _subscriptions: Vec::new(),
         }
     }
@@ -107,6 +144,181 @@ impl RepoView {
         self._subscriptions
             .push(cx.observe(&changes, |_, _, cx| cx.notify()));
         self.changes = Some(changes);
+    }
+
+    /// Runs a fetch, pull or push in the background, then reloads the
+    /// history (branches moved) and the status (ahead and behind).
+    fn run_remote(&mut self, op: RemoteOp, cx: &mut Context<Self>) {
+        if self.remote_op.is_some() {
+            return;
+        }
+        self.remote_op = Some(op);
+        self.notice = None;
+        let path = self.path.clone();
+        let task = cx.background_spawn(async move {
+            match op {
+                RemoteOp::Fetch => remote::fetch(&path),
+                RemoteOp::Pull => remote::pull(&path),
+                RemoteOp::Rebase => remote::pull_rebase(&path),
+                RemoteOp::Push => remote::push(&path),
+            }
+            .map_err(|e| format!("{e:#}"))
+        });
+        self._remote_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.remote_op = None;
+                this.notice = Some(match result {
+                    Ok(()) => (op.done().into(), false),
+                    Err(err) => (err.into(), true),
+                });
+                this.reload_history(cx);
+                this.refresh(cx);
+                this._web_task = Self::load_web_url(this.path.clone(), cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Finds the remote's web page in the background, for the website button.
+    fn load_web_url(path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
+        let task = cx.background_spawn(async move { remote::web_url(&path) });
+        cx.spawn(async move |this, cx| {
+            let url = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.web_url = url;
+                cx.notify();
+            });
+        })
+    }
+
+    /// Fetch, pull, rebase and push, with the commits to pull and push in
+    /// badges on their buttons, then the folder and the remote's website.
+    fn render_actions(&self, ahead: usize, behind: usize, cx: &mut Context<Self>) -> Div {
+        let busy = self.remote_op.is_some();
+        let (badge_bg, badge_fg) = {
+            let theme = cx.theme();
+            (theme.primary, theme.primary_foreground)
+        };
+        let badge = move |n: usize| {
+            (n > 0).then(|| {
+                div()
+                    .px_1p5()
+                    .rounded_full()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .bg(badge_bg)
+                    .text_color(badge_fg)
+                    .child(n.to_string())
+            })
+        };
+        let op_button = |id: &'static str,
+                         label: &'static str,
+                         icon: &'static str,
+                         tooltip: &'static str,
+                         count: usize,
+                         op: RemoteOp| {
+            Button::new(id)
+                .label(label)
+                .icon(Icon::empty().path(icon))
+                .ghost()
+                .tooltip(tooltip)
+                .children(badge(count))
+                .loading(self.remote_op == Some(op))
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| this.run_remote(op, cx)))
+        };
+        let folder_tip = if cfg!(target_os = "macos") {
+            "Show in Finder"
+        } else {
+            "Show in Explorer"
+        };
+        h_flex()
+            .gap_1()
+            .child(op_button(
+                "fetch",
+                "Fetch",
+                "icons/refresh-cw.svg",
+                "git fetch --all",
+                0,
+                RemoteOp::Fetch,
+            ))
+            .child(op_button(
+                "pull",
+                "Pull",
+                "icons/arrow-down-to-line.svg",
+                "git pull",
+                behind,
+                RemoteOp::Pull,
+            ))
+            .child(op_button(
+                "rebase",
+                "Rebase",
+                "icons/git-pull-request-arrow.svg",
+                "git pull --rebase --autostash",
+                0,
+                RemoteOp::Rebase,
+            ))
+            .child(op_button(
+                "push",
+                "Push",
+                "icons/arrow-up-from-line.svg",
+                "git push",
+                ahead,
+                RemoteOp::Push,
+            ))
+            .child(
+                Button::new("open-folder")
+                    .icon(Icon::empty().path("icons/folder-open.svg"))
+                    .ghost()
+                    .tooltip(folder_tip)
+                    .on_click(cx.listener(|this, _, _, cx| cx.open_with_system(&this.path))),
+            )
+            .child(
+                Button::new("open-website")
+                    .icon(Icon::empty().path("icons/globe.svg"))
+                    .ghost()
+                    .tooltip("Open on the remote's website")
+                    .disabled(self.web_url.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(url) = &this.web_url {
+                            cx.open_url(url);
+                        }
+                    })),
+            )
+    }
+
+    /// The result of the last fetch, pull or push, under the header.
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (text, is_error) = self.notice.clone()?;
+        let theme = cx.theme();
+        let color = if is_error {
+            theme.danger
+        } else {
+            theme.success
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .px_4()
+                .py_1()
+                .text_sm()
+                .bg(color.opacity(0.08))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(div().flex_1().min_w_0().text_color(color).child(text))
+                .child(
+                    Button::new("notice-close")
+                        .icon(Icon::empty().path("icons/x.svg"))
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -201,6 +413,11 @@ impl RepoView {
             .changes
             .as_ref()
             .and_then(|c| c.read(cx).status().cloned());
+        let (ahead, behind) = status
+            .as_ref()
+            .filter(|s| s.upstream.is_some())
+            .map_or((0, 0), |s| (s.ahead, s.behind));
+        let actions = self.render_actions(ahead as usize, behind as usize, cx);
         let change_count = self
             .changes
             .as_ref()
@@ -220,10 +437,6 @@ impl RepoView {
                 .or_else(|| Some("detached".into())),
             None => self.branch.clone(),
         };
-        let sync = status
-            .as_ref()
-            .filter(|s| s.upstream.is_some() && (s.ahead > 0 || s.behind > 0))
-            .map(|s| format!("↑{} ↓{}", s.ahead, s.behind));
         let tabs = h_flex()
             .gap_1()
             .child(
@@ -270,22 +483,7 @@ impl RepoView {
                         .child(branch),
                 )
             })
-            .when_some(sync, |el, sync| {
-                el.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(sync),
-                )
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(self.path.display().to_string()),
-            )
+            .child(actions)
             .child(div().flex_1())
             .child(tabs)
             .child(
@@ -403,6 +601,7 @@ impl Render for RepoView {
             return v_flex()
                 .size_full()
                 .child(self.render_header(cx))
+                .children(self.render_notice(cx))
                 .child(div().flex_1().min_h_0().child(changes))
                 .into_any_element();
         }
@@ -431,6 +630,7 @@ impl Render for RepoView {
         v_flex()
             .size_full()
             .child(self.render_header(cx))
+            .children(self.render_notice(cx))
             .child(
                 div().flex_1().min_h_0().child(
                     v_resizable("repo-split")

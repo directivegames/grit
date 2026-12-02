@@ -3,6 +3,7 @@
 pub mod diff;
 pub mod graph;
 pub mod library;
+pub mod remote;
 pub mod repo;
 pub mod scan;
 pub mod status;
