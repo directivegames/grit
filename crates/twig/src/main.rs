@@ -1,7 +1,9 @@
 //! twig: a git GUI that shows every tracked repo and the selected one side by side.
 
 mod app;
+mod changes_panel;
 mod commit_panel;
+mod diff_view;
 mod repo_view;
 
 use gpui_kit::*;

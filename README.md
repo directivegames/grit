@@ -1,3 +1,5 @@
+<img src="crates/twig/resources/twig.png" width="96" alt="twig icon">
+
 # twig
 
 A desktop git GUI client in the style of [Fork](https://git-fork.com), written in Rust with [GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com). It keeps every tracked repo and its worktrees on the left and the selected one on the right, so moving between repos is one click. It must stay fast on large repos with Git LFS, submodules and worktrees.
@@ -8,8 +10,8 @@ Requirements: [docs/requirements.md](docs/requirements.md). Backlog item: B-017.
 
 | Crate | What it holds |
 | --- | --- |
-| `crates/twig-core` | git and storage: folder scan, tracked repo list, worktrees, history. No UI. Uses [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`). |
-| `crates/twig` | the GPUI app |
+| `crates/twig-core` | git and storage: folder scan, tracked repo list, worktrees, history, commit diffs, local status. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging and committing call the `git` CLI, so hooks run. |
+| `crates/twig` | the GPUI app. `resources/` holds the app icon; `build.rs` embeds it in the Windows executable. |
 
 ## Run
 

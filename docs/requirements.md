@@ -31,13 +31,17 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Right-click a top-level row: Remove from twig | `crates/twig/src/app.rs` |
 | Commit details under the commit list: message, author, parents, files changed against the first parent (renames as git finds them), and a unified diff of the selected file with 3 lines of context | `crates/twig-core/src/diff.rs`, `crates/twig/src/commit_panel.rs` |
 | Up, Down, Page Up, Page Down, Home and End move through the commit list | `crates/twig/src/repo_view.rs` |
+| Changes tab: unstaged and staged files with their diffs. Click shows a diff; double-click or the row's Stage/Unstage button moves a file; Stage all and Unstage all | `crates/twig-core/src/status.rs`, `crates/twig/src/changes_panel.rs` |
+| Commit and amend from the Changes tab (Ctrl+Enter commits). Writes go through the git CLI, so hooks and signing run as they do in a terminal. The history reloads after a commit | `crates/twig-core/src/status.rs`, `crates/twig/src/changes_panel.rs` |
+| The selected repo's status is read again when the window comes back to the front. The header shows the branch, ahead and behind | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs` |
+| App icon, embedded in the Windows executable | `crates/twig/resources/`, `crates/twig/build.rs` |
 
 ## Not done yet
 
 - Commit graph lines.
 - Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
 - Diff against another parent of a merge commit.
-- Local changes, staging, committing.
+- Staging or discarding single hunks and lines; discarding changes.
 - Branches, remotes, tags and stashes per repo.
 - Fetch, pull and push.
-- Refreshing when a repo changes on disk.
+- Refreshing when a repo changes on disk while the window stays in front.

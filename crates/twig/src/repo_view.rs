@@ -1,16 +1,24 @@
-//! The right pane: one repo or worktree, with its commit list.
+//! The right pane: one repo or worktree, with its history and its local changes.
 
 use std::ops::Range;
 use std::path::PathBuf;
 
 use futures::StreamExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use twig_core::repo::{self, CommitRow, RefKind};
 
+use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    History,
+    Changes,
+}
 
 /// Rows per chunk sent from the history thread. The first chunk is on screen
 /// before the rest of the walk is done.
@@ -30,7 +38,11 @@ pub struct RepoView {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     panel: Entity<CommitPanel>,
+    tab: Tab,
+    /// Made on first draw, because its message box needs the window.
+    changes: Option<Entity<ChangesPanel>>,
     _load: Task<()>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl RepoView {
@@ -39,7 +51,7 @@ impl RepoView {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let panel = cx.new(|_| CommitPanel::new(path.clone()));
+        let panel = cx.new(|cx| CommitPanel::new(path.clone(), cx));
         Self {
             _load: Self::load(path.clone(), cx),
             focus: cx.focus_handle(),
@@ -52,7 +64,52 @@ impl RepoView {
             error: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
+            tab: Tab::History,
+            changes: None,
+            _subscriptions: Vec::new(),
         }
+    }
+
+    /// Reads the local changes again, for example when the window comes back to the front.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if let Some(changes) = &self.changes {
+            changes.update(cx, |c, cx| c.refresh(cx));
+        }
+    }
+
+    /// Loads the commit list again from the start, after HEAD moved.
+    fn reload_history(&mut self, cx: &mut Context<Self>) {
+        self.commits.clear();
+        self.selected = None;
+        self.loading = true;
+        self.error = None;
+        self._load = Self::load(self.path.clone(), cx);
+        cx.notify();
+    }
+
+    fn ensure_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.is_some() {
+            return;
+        }
+        let changes = cx.new(|cx| ChangesPanel::new(self.path.clone(), window, cx));
+        self._subscriptions
+            .push(
+                cx.subscribe(&changes, |this, _, event: &ChangesEvent, cx| match event {
+                    ChangesEvent::Committed => this.reload_history(cx),
+                }),
+            );
+        // Redraw the tab's count and the branch when the status changes.
+        self._subscriptions
+            .push(cx.observe(&changes, |_, _, cx| cx.notify()));
+        self.changes = Some(changes);
+    }
+
+    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if tab == Tab::Changes {
+            self.refresh(cx);
+        }
+        cx.notify();
     }
 
     /// Walks the history on its own thread and appends each chunk as it arrives.
@@ -120,12 +177,55 @@ impl RepoView {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> Div {
+        let status = self
+            .changes
+            .as_ref()
+            .and_then(|c| c.read(cx).status().cloned());
+        let change_count = self
+            .changes
+            .as_ref()
+            .map_or(0, |c| c.read(cx).change_count());
         let theme = cx.theme();
-        let count = if self.loading {
-            format!("{} commits, loading…", self.commits.len())
-        } else {
-            format!("{} commits", self.commits.len())
+        let count = match self.tab {
+            Tab::History if self.loading => format!("{} commits, loading…", self.commits.len()),
+            Tab::History => format!("{} commits", self.commits.len()),
+            Tab::Changes => String::new(),
         };
+        // The live branch from `git status`, once read; the sidebar's until then.
+        let branch: Option<SharedString> = match &status {
+            Some(s) => s
+                .branch
+                .clone()
+                .map(Into::into)
+                .or_else(|| Some("detached".into())),
+            None => self.branch.clone(),
+        };
+        let sync = status
+            .as_ref()
+            .filter(|s| s.upstream.is_some() && (s.ahead > 0 || s.behind > 0))
+            .map(|s| format!("↑{} ↓{}", s.ahead, s.behind));
+        let tabs = h_flex()
+            .gap_1()
+            .child(
+                Button::new("tab-history")
+                    .label("History")
+                    .ghost()
+                    .small()
+                    .selected(self.tab == Tab::History)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::History, cx))),
+            )
+            .child(
+                Button::new("tab-changes")
+                    .label(if change_count > 0 {
+                        format!("Changes ({change_count})")
+                    } else {
+                        "Changes".into()
+                    })
+                    .ghost()
+                    .small()
+                    .selected(self.tab == Tab::Changes)
+                    .on_click(cx.listener(|this, _, _, cx| this.set_tab(Tab::Changes, cx))),
+            );
         h_flex()
             .flex_none()
             .gap_3()
@@ -139,7 +239,7 @@ impl RepoView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.name.clone()),
             )
-            .when_some(self.branch.clone(), |el, branch| {
+            .when_some(branch, |el, branch| {
                 el.child(
                     div()
                         .px_2()
@@ -150,13 +250,24 @@ impl RepoView {
                         .child(branch),
                 )
             })
+            .when_some(sync, |el, sync| {
+                el.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(sync),
+                )
+            })
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(self.path.display().to_string()),
             )
             .child(div().flex_1())
+            .child(tabs)
             .child(
                 div()
                     .text_sm()
@@ -250,7 +361,17 @@ impl RepoView {
 }
 
 impl Render for RepoView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_changes(window, cx);
+        if self.tab == Tab::Changes
+            && let Some(changes) = self.changes.clone()
+        {
+            return v_flex()
+                .size_full()
+                .child(self.render_header(cx))
+                .child(div().flex_1().min_h_0().child(changes))
+                .into_any_element();
+        }
         let body = if let Some(err) = self.error.clone() {
             div()
                 .p_4()
@@ -273,17 +394,21 @@ impl Render for RepoView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_columns(cx))
             .child(div().flex_1().min_h_0().child(body));
-        v_flex().size_full().child(self.render_header(cx)).child(
-            div().flex_1().min_h_0().child(
-                v_resizable("repo-split")
-                    .child(
-                        resizable_panel()
-                            .size(px(380.))
-                            .size_range(px(120.)..px(2000.))
-                            .child(list),
-                    )
-                    .child(resizable_panel().child(self.panel.clone())),
-            ),
-        )
+        v_flex()
+            .size_full()
+            .child(self.render_header(cx))
+            .child(
+                div().flex_1().min_h_0().child(
+                    v_resizable("repo-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(380.))
+                                .size_range(px(120.)..px(2000.))
+                                .child(list),
+                        )
+                        .child(resizable_panel().child(self.panel.clone())),
+                ),
+            )
+            .into_any_element()
     }
 }

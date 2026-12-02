@@ -49,7 +49,7 @@ pub struct TwigApp {
 }
 
 impl TwigApp {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // TWIG_LIBRARY points twig at another repo list, for tests.
         let library_file = std::env::var_os("TWIG_LIBRARY")
             .map(PathBuf::from)
@@ -61,6 +61,12 @@ impl TwigApp {
         };
         let tree = cx.new(|cx| TreeState::new(cx));
         let subscriptions = vec![
+            // Coming back to twig after working elsewhere: read the local changes again.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.refresh_selected(cx);
+                }
+            }),
             cx.observe(&tree, |this, tree, cx| this.on_tree_changed(&tree, cx)),
             cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
                 this.on_fold(event, cx)
@@ -199,13 +205,24 @@ impl TwigApp {
             return false;
         };
         if self.selected.as_ref() != Some(&path) || !self.views.contains_key(&path) {
-            self.views
-                .entry(path.clone())
-                .or_insert_with(|| cx.new(|cx| RepoView::new(path.clone(), branch, cx)));
+            match self.views.get(&path) {
+                // Back to a repo opened before: its view is ready, its status may be old.
+                Some(view) => view.update(cx, |view, cx| view.refresh(cx)),
+                None => {
+                    let view = cx.new(|cx| RepoView::new(path.clone(), branch, cx));
+                    self.views.insert(path.clone(), view);
+                }
+            }
             self.selected = Some(path);
             cx.notify();
         }
         true
+    }
+
+    fn refresh_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.selected.as_ref().and_then(|path| self.views.get(path)) {
+            view.update(cx, |view, cx| view.refresh(cx));
+        }
     }
 
     /// The tree folds a row with children on every click. For a repo row with

@@ -8,34 +8,31 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use twig_core::diff::{self, ChangeKind, CommitDetails, FileDiff, LineKind};
+use twig_core::diff::{self, ChangeKind, CommitDetails};
 
-const ROW_HEIGHT: f32 = 24.;
-const DIFF_ROW_HEIGHT: f32 = 20.;
+use crate::diff_view::{DiffView, diff_title, file_row};
 
 pub struct CommitPanel {
     repo: PathBuf,
     details: Option<CommitDetails>,
     error: Option<SharedString>,
     selected_file: Option<usize>,
-    diff: Option<FileDiff>,
+    diff: Entity<DiffView>,
     files_scroll: UniformListScrollHandle,
-    diff_scroll: UniformListScrollHandle,
     /// The latest load. Replacing it drops, and so cancels, the one before.
     _details_task: Option<Task<()>>,
     _diff_task: Option<Task<()>>,
 }
 
 impl CommitPanel {
-    pub fn new(repo: PathBuf) -> Self {
+    pub fn new(repo: PathBuf, cx: &mut Context<Self>) -> Self {
         Self {
             repo,
             details: None,
             error: None,
             selected_file: None,
-            diff: None,
+            diff: cx.new(|_| DiffView::new()),
             files_scroll: UniformListScrollHandle::new(),
-            diff_scroll: UniformListScrollHandle::new(),
             _details_task: None,
             _diff_task: None,
         }
@@ -59,7 +56,7 @@ impl CommitPanel {
                         this.details = Some(details);
                         this.error = None;
                         this.selected_file = None;
-                        this.diff = None;
+                        this.diff.update(cx, |d, cx| d.clear(cx));
                         if has_files {
                             this.select_file(0, cx);
                         }
@@ -77,20 +74,14 @@ impl CommitPanel {
         };
         self.selected_file = Some(ix);
         let repo = self.repo.clone();
+        let title = diff_title(&change.path, change.old_path.as_deref());
         let task = cx.background_spawn(async move {
             diff::file_diff(&repo, &change).map_err(|e| format!("{e:#}"))
         });
         self._diff_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(diff) => {
-                        this.diff = Some(diff);
-                        this.diff_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                    }
-                    Err(err) => this.error = Some(err.into()),
-                }
-                cx.notify();
+                this.diff.update(cx, |d, cx| d.set(title, result, cx))
             });
         }));
         cx.notify();
@@ -136,6 +127,7 @@ impl CommitPanel {
                 el.child(
                     div()
                         .id("commit-body")
+                        .w_full()
                         .max_h(px(96.))
                         .overflow_y_scroll()
                         .text_color(theme.muted_foreground)
@@ -170,157 +162,18 @@ impl CommitPanel {
                     ChangeKind::Modified => theme.warning,
                     ChangeKind::Renamed | ChangeKind::Copied => theme.info,
                 };
-                let (dir, name) = file
-                    .path
-                    .rsplit_once('/')
-                    .map_or(("", file.path.as_str()), |(d, n)| (d, n));
-                let selected = self.selected_file == Some(ix);
-                h_flex()
-                    .id(ix)
-                    .w_full()
-                    .h(px(ROW_HEIGHT))
-                    .px_2()
-                    .gap_2()
-                    .text_sm()
-                    .when(selected, |el| el.bg(theme.list_active))
-                    .when(!selected, |el| el.hover(|s| s.bg(theme.list_hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_file(ix, cx)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(16.))
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(color)
-                            .child(file.kind.letter()),
-                    )
-                    .child(div().flex_none().child(name.to_string()))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(dir.to_string()),
-                    )
-                    .into_any_element()
-            })
-            .collect()
-    }
-
-    fn render_diff_lines(
-        &mut self,
-        range: Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let theme = cx.theme().clone();
-        let Some(FileDiff::Text { lines, .. }) = self.diff.as_ref() else {
-            return Vec::new();
-        };
-        let number = |n: Option<u32>| {
-            div()
-                .flex_none()
-                .w(px(48.))
-                .pr_2()
-                .text_right()
-                .text_color(theme.muted_foreground)
-                .child(n.map(|n| n.to_string()).unwrap_or_default())
-        };
-        range
-            .filter_map(|ix| lines.get(ix))
-            .map(|line| {
-                let (bg, fg) = match line.kind {
-                    LineKind::Hunk => (Some(theme.info.opacity(0.08)), theme.info),
-                    LineKind::Added => (Some(theme.success.opacity(0.14)), theme.foreground),
-                    LineKind::Removed => (Some(theme.danger.opacity(0.14)), theme.foreground),
-                    LineKind::Context => (None, theme.foreground),
-                };
-                let mark = match line.kind {
-                    LineKind::Added => "+",
-                    LineKind::Removed => "-",
-                    _ => " ",
-                };
-                h_flex()
-                    .w_full()
-                    .h(px(DIFF_ROW_HEIGHT))
-                    .when_some(bg, |el, bg| el.bg(bg))
-                    .child(number(line.old_no))
-                    .child(number(line.new_no))
-                    .child(div().flex_none().w(px(14.)).text_color(fg).child(mark))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_color(fg)
-                            .child(line.text.replace('\t', "    ")),
-                    )
-                    .into_any_element()
-            })
-            .collect()
-    }
-
-    fn render_diff(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let note = |text: String| {
-            div()
-                .p_4()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(text)
+                file_row(
+                    ix,
+                    file.kind.letter(),
+                    color,
+                    &file.path,
+                    self.selected_file == Some(ix),
+                    &theme,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.select_file(ix, cx)))
                 .into_any_element()
-        };
-        match &self.diff {
-            None => note(String::new()),
-            Some(FileDiff::Binary) => note("Binary file.".into()),
-            Some(FileDiff::Submodule) => note("Submodule pointer changed.".into()),
-            Some(FileDiff::TooLarge { lines }) => {
-                note(format!("Too large to diff here: {lines} lines."))
-            }
-            Some(FileDiff::Text {
-                lines,
-                added,
-                removed,
-            }) => {
-                let path = self
-                    .selected_file
-                    .and_then(|ix| self.details.as_ref()?.files.get(ix))
-                    .map(|f| match &f.old_path {
-                        Some(old) => format!("{old} → {}", f.path),
-                        None => f.path.clone(),
-                    })
-                    .unwrap_or_default();
-                let count = lines.len();
-                let stats = format!("+{added}  −{removed}");
-                v_flex()
-                    .size_full()
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .px_3()
-                            .py_1()
-                            .gap_3()
-                            .text_xs()
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .child(div().min_w_0().truncate().child(path))
-                            .child(div().flex_1())
-                            .child(div().text_color(theme.muted_foreground).child(stats)),
-                    )
-                    .child(
-                        uniform_list(
-                            "diff",
-                            count,
-                            cx.processor(|this, range, _, cx| this.render_diff_lines(range, cx)),
-                        )
-                        .track_scroll(&self.diff_scroll)
-                        .flex_1()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_xs(),
-                    )
-                    .into_any_element()
-            }
-        }
+            })
+            .collect()
     }
 }
 
@@ -354,7 +207,6 @@ impl Render for CommitPanel {
         )
         .track_scroll(&self.files_scroll)
         .size_full();
-        let diff = self.render_diff(cx);
         v_flex()
             .size_full()
             .child(self.render_header(&details, cx))
@@ -382,7 +234,7 @@ impl Render for CommitPanel {
                                         .child(div().flex_1().min_h_0().child(files)),
                                 ),
                         )
-                        .child(resizable_panel().child(diff)),
+                        .child(resizable_panel().child(self.diff.clone())),
                 ),
             )
             .into_any_element()
