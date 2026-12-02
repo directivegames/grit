@@ -13,6 +13,7 @@ use twig_core::repo::{self, CommitRow, RefKind};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
+use crate::graph_view::{graph_cell, graph_width};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -32,6 +33,8 @@ pub struct RepoView {
     name: SharedString,
     branch: Option<SharedString>,
     commits: Vec<CommitRow>,
+    /// The widest graph row loaded so far, in lanes.
+    graph_lanes: u16,
     loading: bool,
     error: Option<SharedString>,
     selected: Option<usize>,
@@ -60,6 +63,7 @@ impl RepoView {
             name: name.into(),
             branch: branch.map(Into::into),
             commits: Vec::new(),
+            graph_lanes: 1,
             loading: true,
             error: None,
             selected: None,
@@ -80,6 +84,7 @@ impl RepoView {
     /// Loads the commit list again from the start, after HEAD moved.
     fn reload_history(&mut self, cx: &mut Context<Self>) {
         self.commits.clear();
+        self.graph_lanes = 1;
         self.selected = None;
         self.loading = true;
         self.error = None;
@@ -129,6 +134,8 @@ impl RepoView {
                 let alive = this.update(cx, |this, cx| {
                     match message {
                         Ok(rows) => {
+                            let widest = rows.iter().map(|r| r.graph.width).max().unwrap_or(1);
+                            this.graph_lanes = this.graph_lanes.max(widest);
                             this.commits.extend(rows);
                             if this.selected.is_none() && !this.commits.is_empty() {
                                 this.select(0, cx);
@@ -287,6 +294,7 @@ impl RepoView {
             .text_color(theme.muted_foreground)
             .border_b_1()
             .border_color(theme.border)
+            .child(div().flex_none().w(graph_width(self.graph_lanes)))
             .child(div().flex_1().child("Description"))
             .child(div().w(px(160.)).child("Author"))
             .child(div().w(px(72.)).child("Commit"))
@@ -295,10 +303,16 @@ impl RepoView {
 
     fn render_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
+        let lanes = self.graph_lanes;
         range
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
             .map(|(ix, row)| {
                 let selected = self.selected == Some(ix);
+                let ring_fill = if selected {
+                    theme.list_active
+                } else {
+                    theme.background
+                };
                 h_flex()
                     .id(ix)
                     .w_full()
@@ -312,6 +326,7 @@ impl RepoView {
                         window.focus(&this.focus, cx);
                         this.select(ix, cx);
                     }))
+                    .child(graph_cell(&row.graph, lanes, ring_fill))
                     .child(
                         h_flex()
                             .flex_1()

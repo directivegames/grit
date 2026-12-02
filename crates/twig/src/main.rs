@@ -4,6 +4,7 @@ mod app;
 mod changes_panel;
 mod commit_panel;
 mod diff_view;
+mod graph_view;
 mod repo_view;
 
 use gpui_kit::*;

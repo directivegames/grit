@@ -57,6 +57,15 @@ fn main() -> Result<()> {
         rows.len(),
         first_chunk.unwrap_or_default()
     );
+    let widths: Vec<u16> = rows.iter().map(|r| r.graph.width).collect();
+    let mut sorted = widths.clone();
+    sorted.sort_unstable();
+    println!(
+        "graph       widest {} lanes, median {}, 99th percentile {}",
+        sorted.last().copied().unwrap_or(0),
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0),
+        sorted.get(sorted.len() * 99 / 100).copied().unwrap_or(0)
+    );
     for row in rows.iter().take(5) {
         let refs: Vec<_> = row.refs.iter().map(|r| r.name.as_str()).collect();
         println!(

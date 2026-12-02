@@ -1,6 +1,7 @@
 //! twig's git and storage layer. Knows nothing about the UI.
 
 pub mod diff;
+pub mod graph;
 pub mod library;
 pub mod repo;
 pub mod scan;

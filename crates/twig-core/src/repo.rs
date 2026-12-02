@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use gix::revision::walk::Sorting;
-use gix::traverse::commit::simple::CommitTimeOrder;
+
+use crate::graph::{Graph, GraphRow};
 
 /// A work folder of a repo: the main one or a linked worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,10 +89,11 @@ pub struct CommitRow {
     /// Commit time as `YYYY-MM-DD HH:MM` in the committer's time zone.
     pub date: String,
     pub refs: Vec<RefLabel>,
+    pub graph: GraphRow,
 }
 
 /// Commits reachable from HEAD and every local and remote branch, newest
-/// first, handed to `on_chunk` in chunks of `chunk` rows so the UI can show
+/// first but never a parent before its child (`git log --date-order`), handed to `on_chunk` in chunks of `chunk` rows so the UI can show
 /// the first rows before the walk ends. Stops after `limit` commits, or when
 /// `on_chunk` returns false.
 pub fn history(
@@ -106,10 +108,8 @@ pub fn history(
         return Ok(()); // A new repo with no commits.
     }
 
-    let walk = repo
-        .rev_walk(tips)
-        .sorting(Sorting::ByCommitTime(CommitTimeOrder::NewestFirst))
-        .all()?;
+    let walk = repo.rev_walk(tips).sorting(Sorting::DateOrder).all()?;
+    let mut graph = Graph::new();
     let mut rows = Vec::with_capacity(chunk);
     for (count, info) in walk.enumerate() {
         if count == limit {
@@ -126,6 +126,7 @@ pub fn history(
             author: author.name.to_string(),
             date: time.format_or_unix(gix::date::time::CustomFormat::new("%Y-%m-%d %H:%M")),
             refs: labels.remove(&info.id).unwrap_or_default(),
+            graph: graph.row(info.id, &info.parent_ids),
         });
         if rows.len() == chunk && !on_chunk(std::mem::replace(&mut rows, Vec::with_capacity(chunk)))
         {

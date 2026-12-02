@@ -25,7 +25,8 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Folder scan: stops at repos, skips `node_modules`, `target` and hidden folders, puts linked worktrees under their repo | `crates/twig-core/src/scan.rs` |
 | Tracked repo list, saved to `%APPDATA%\twig\library.json` | `crates/twig-core/src/library.rs` |
 | Worktrees from git, with branch and missing folders | `crates/twig-core/src/repo.rs` |
-| Commit history of all branches, streamed in chunks of 500 | `crates/twig-core/src/repo.rs` |
+| Commit history of all branches in date order (never a parent before its child), streamed in chunks of 500 | `crates/twig-core/src/repo.rs` |
+| Commit graph beside the commit list: one coloured lane per line of history, merges drawn as rings, branch and merge lines curved. Lanes keep their column and reuse freed columns; lanes past 24 are cut off | `crates/twig-core/src/graph.rs`, `crates/twig/src/graph_view.rs` |
 | Two resizable panes, tree on the left, commit list on the right | `crates/twig/src/app.rs`, `crates/twig/src/repo_view.rs` |
 | Drop folders on the window; paths on the command line are added the same way | `crates/twig/src/app.rs` |
 | Right-click a top-level row: Remove from twig | `crates/twig/src/app.rs` |
@@ -38,7 +39,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 
 ## Not done yet
 
-- Commit graph lines.
+- Graph: moving lanes left when a column frees up, and colours that follow a branch name rather than a lane.
 - Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
 - Diff against another parent of a merge commit.
 - Staging or discarding single hunks and lines; discarding changes.

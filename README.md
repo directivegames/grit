@@ -10,7 +10,7 @@ Requirements: [docs/requirements.md](docs/requirements.md). Backlog item: B-017.
 
 | Crate | What it holds |
 | --- | --- |
-| `crates/twig-core` | git and storage: folder scan, tracked repo list, worktrees, history, commit diffs, local status. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging and committing call the `git` CLI, so hooks run. |
+| `crates/twig-core` | git and storage: folder scan, tracked repo list, worktrees, history with graph lanes, commit diffs, local status. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging and committing call the `git` CLI, so hooks run. |
 | `crates/twig` | the GPUI app. `resources/` holds the app icon; `build.rs` embeds it in the Windows executable. |
 
 ## Run
@@ -51,6 +51,6 @@ Results on 2026-12-02 (Windows, release build):
 | --- | --- | --- |
 | Scan `D:\code` | 14–45 ms | 57 repos |
 | Worktrees of the large repo | 6 ms | 5 work folders |
-| History of the large repo, all branches | 240 ms | 9,492 commits; first 500 after 95 ms |
+| History of the large repo, all branches, with graph lanes | 500 ms | 9,526 commits; first 500 after 310 ms, since date order reads the history before the first row; at most 13 lanes |
 | Details of a large repo merge | 15 ms | 128 files, same as `git diff --shortstat` |
 | Diffs of all 128 files in that merge | 640 ms | +13,026 −116, same as git; one file takes a few ms |
