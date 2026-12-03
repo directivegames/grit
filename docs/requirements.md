@@ -67,6 +67,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Right-click a file in Local changes (Stage or Unstage, Discard) or in a commit's files: Show history, Open, Show in Explorer or Finder, Copy path | `crates/grit/src/file_menu.rs`, `crates/grit/src/changes_panel.rs`, `crates/grit/src/commit_panel.rs` |
 | File history: Show history turns the Commits tab into the commits on HEAD that changed the file (`git log --follow`, so renames are followed), under a banner, without the graph. A row shows that commit with the file picked; older names show beside the summary. Escape or the banner's × goes back to every commit | `crates/grit-core/src/file_history.rs`, `crates/grit/src/repo_view.rs`, `crates/grit/src/commit_panel.rs` |
 | Changes made outside grit show up by themselves: each open repo watches its git folder (HEAD, the index, the refs), so a commit, checkout, fetch or stage from a terminal or another tool rereads the status and refs, and the commit list when a branch, tag or HEAD moved. The same check runs when the window comes to the front | `crates/grit-core/src/watch.rs`, `crates/grit/src/repo_view.rs` |
+| Skins: a folder with a `skin.json` (in `skins` next to the repo list, or the built-in Glitter) gives a colour theme plus a background colour, gradient or picture, fonts, a frame per panel (fill, border, rounded corners, glow, gap, a gradient strip along the top), margins around the panels, stickers over or under them, and texts with live values (repo, branch, commits, ahead, behind, changes) that can hide while a value is 0. Skins are listed under Skins in the theme list; picking one turns it on. Mistakes and hard-to-read frames show in the status bar. Files must be inside the skin's folder and at most 16 MB. Format in `docs/skins.md` | `crates/grit-core/src/skin.rs`, `crates/grit/src/skin.rs`, `crates/grit/resources/skins/glitter/`, `crates/grit/src/theme_picker.rs`, `crates/grit/src/app.rs`, `crates/grit/src/repo_view.rs` |
 
 ## Not done yet
 
@@ -80,3 +81,4 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 - Refreshing the local changes when files are edited while the window stays in front (git's own changes are watched).
 - Code signing (Windows Authenticode, macOS Developer ID and notarization).
 - A menu or setting to check for updates on request or turn the check off.
+- Skins: panels of their own, such as a list of the most used branches, and a way to load a new skin without starting grit again.

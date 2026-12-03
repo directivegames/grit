@@ -24,6 +24,7 @@ use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
 
 use crate::confirm::{Question, confirm};
 use crate::prefs;
+use crate::skin::{self, Part};
 use grit_core::status;
 use grit_core::submodule::{self, Submodule};
 
@@ -121,6 +122,12 @@ impl GritApp {
         let settings = prefs::get(cx).clone();
         zoom::set_scale(settings.ui_scale, cx);
         zoom::load_themes(cx);
+        let skin_problems = skin::load(&library_file, cx);
+        let status = if skin_problems.is_empty() {
+            status
+        } else {
+            Some(skin_problems.join(" · ").into())
+        };
         zoom::set_theme(&settings, window, cx);
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
@@ -1273,6 +1280,16 @@ impl Render for GritApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.render_sidebar(cx);
         let detail = self.render_detail(cx);
+        let background = skin::background(cx);
+        let view = self
+            .selected
+            .as_ref()
+            .and_then(|p| self.views.get(p))
+            .cloned();
+        let value = |name: &str| view.as_ref().and_then(|v| v.read(cx).skin_value(name, cx));
+        let under = skin::decorations(false, value, cx);
+        let over = skin::decorations(true, value, cx);
+        let margins = skin::margins(cx);
         let theme = cx.theme();
         let status = self.status.clone();
         let updater = self.updater.clone();
@@ -1289,6 +1306,13 @@ impl Render for GritApp {
             .drag_over::<ExternalPaths>(|style, _, _, cx| {
                 style.bg(cx.theme().primary.opacity(0.08))
             })
+            // A skin's picture, under everything else.
+            .relative()
+            .children(background)
+            .children(under)
+            .when_some(margins, |el, m| {
+                el.pt(m.top).pr(m.right).pb(m.bottom).pl(m.left)
+            })
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("main")
@@ -1298,13 +1322,14 @@ impl Render for GritApp {
                                 .size(prefs::panel_size("sidebar", 300., cx))
                                 .size_range(px(180.)..px(600.))
                                 .bg(theme.sidebar)
-                                .child(sidebar),
+                                .child(skin::frame(Part::Sidebar, sidebar, cx)),
                         )
                         .child(resizable_panel().child(detail)),
                 ),
             )
             .when(show_bar, |el| {
-                el.child(
+                el.child(skin::frame_bar(
+                    Part::StatusBar,
                     h_flex()
                         .flex_none()
                         .gap_3()
@@ -1322,8 +1347,10 @@ impl Render for GritApp {
                                 .children(status),
                         )
                         .child(updater),
-                )
+                    cx,
+                ))
             })
+            .children(over)
     }
 }
 

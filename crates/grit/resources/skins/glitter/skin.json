@@ -1,0 +1,548 @@
+{
+  "name": "Glitter",
+  "theme": {
+    "mode": "dark",
+    "font.family": "Segoe UI",
+    "radius": 8,
+    "colors": {
+      "background": "#00000000",
+      "foreground": "#fff0fb",
+      "border": "#ff4fd866",
+      "caret": "#fff0fb",
+      "input.border": "#ff4fd8aa",
+      "ring": "#ff4fd8",
+      "window.border": "#ff4fd8",
+      "muted.background": "#3a0f5299",
+      "muted.foreground": "#f5c4ee",
+      "accent.background": "#ff4fd833",
+      "accent.foreground": "#ffffff",
+      "primary.background": "#ff4fd8",
+      "primary.foreground": "#2a0438",
+      "primary.hover.background": "#ff7ae2",
+      "primary.active.background": "#e03cc0",
+      "secondary.background": "#3a0f5299",
+      "secondary.foreground": "#fff0fb",
+      "secondary.hover.background": "#5a1a7acc",
+      "secondary.active.background": "#5a1a7acc",
+      "popover.background": "#240634",
+      "popover.foreground": "#fff0fb",
+      "sidebar.background": "#00000000",
+      "sidebar.foreground": "#fff0fb",
+      "sidebar.border": "#ff4fd866",
+      "sidebar.accent.background": "#ff4fd833",
+      "sidebar.accent.foreground": "#ffffff",
+      "sidebar.primary.background": "#ff4fd8",
+      "sidebar.primary.foreground": "#2a0438",
+      "list.background": "#00000000",
+      "list.even.background": "#00000000",
+      "list.head.background": "#00000000",
+      "list.hover.background": "#ff4fd833",
+      "list.active.background": "#ff4fd8aa",
+      "list.active.border": "#ff9ff0",
+      "list.highlight.foreground": "#7dfcff",
+      "table.background": "#00000000",
+      "table.head.foreground": "#ffffff",
+      "table.row.border": "#ff4fd833",
+      "tab.background": "#00000000",
+      "tab.foreground": "#ffd6f6",
+      "tab.active.background": "#00000000",
+      "tab.active.foreground": "#ffffff",
+      "tab_bar.background": "#00000000",
+      "tab_bar.segmented.background": "#3a0f5299",
+      "title_bar.background": "#00000000",
+      "title_bar.border": "#ff4fd866",
+      "status_bar.background": "#00000000",
+      "status_bar.border": "#ff4fd866",
+      "scrollbar.background": "#0c0a1f00",
+      "scrollbar.thumb.background": "#ff4fd880",
+      "scrollbar.thumb.hover.background": "#ff4fd8",
+      "selection.background": "#ff4fd855",
+      "drag_border": "#7dfcff",
+      "drop_target.background": "#7dfcff26",
+      "link": "#7dfcff",
+      "link.hover": "#a8fdff",
+      "link.active": "#7dfcff",
+      "danger.background": "#ff3864",
+      "danger.foreground": "#000000",
+      "success.background": "#a6ff4f",
+      "success.foreground": "#000000",
+      "warning.background": "#fff01f",
+      "warning.foreground": "#000000",
+      "info.background": "#7dfcff",
+      "info.foreground": "#000000",
+      "skeleton.background": "#1d1840",
+      "switch.background": "#3a1650",
+      "slider.bar.background": "#ff2fd6",
+      "slider.thumb.background": "#0c0a1f",
+      "progress_bar.background": "#ff2fd6",
+      "overlay": "#10001880",
+      "group_box.background": "#00000000",
+      "group_box.foreground": "#f2eeff",
+      "accordion.background": "#00000000",
+      "description_list_label.background": "#00000000",
+      "description_list_label.foreground": "#f2eeff",
+      "chart.1": "#00f0ff",
+      "chart.2": "#39ff14",
+      "chart.3": "#fff01f",
+      "chart.4": "#ff2fd6",
+      "chart.5": "#00f0ff",
+      "chart.bullish": "#39ff14",
+      "chart.bearish": "#ff3864",
+      "chart.grid": "#2a2160",
+      "base.red": "#ff3864",
+      "base.red.light": "#ff386433",
+      "base.green": "#a6ff4f",
+      "base.green.light": "#a6ff4f33",
+      "base.blue": "#7dfcff",
+      "base.blue.light": "#7dfcff33",
+      "base.yellow": "#fff01f",
+      "base.yellow.light": "#fff01f33",
+      "base.magenta": "#ff4fd8",
+      "base.magenta.light": "#ff4fd833",
+      "base.cyan": "#00f0ff",
+      "base.cyan.light": "#00f0ff33"
+    },
+    "highlight": {
+      "editor.foreground": "#fff0fb",
+      "editor.background": "#00000000",
+      "editor.active_line.background": "#ff4fd822",
+      "editor.line_number": "#f0b8ea",
+      "editor.active_line_number": "#ffffff",
+      "editor.invisible": "#9a8fd6",
+      "conflict": "#ff9e2c",
+      "created": "#39ff14",
+      "created.background": "#39ff1426",
+      "deleted": "#ff3864",
+      "deleted.background": "#ff386426",
+      "error.background": "#46190C",
+      "error.border": "#E44A4F",
+      "hidden": "#9a8fd6",
+      "hint": "#9a8fd6",
+      "hint.background": "#250c4b",
+      "hint.border": "#3f0891",
+      "info.background": "#0059D1",
+      "info.border": "#0059D1",
+      "modified": "#fff01f",
+      "modified.background": "#fff01f26",
+      "predictive": "#5D5945",
+      "success.background": "#0C4619",
+      "warning.background": "#3A310E",
+      "warning.border": "#7B6508",
+      "syntax": {
+        "attribute": {
+          "color": "#7FAEF9"
+        },
+        "boolean": {
+          "color": "#CC9E00"
+        },
+        "comment": {
+          "color": "#9D9D9D"
+        },
+        "comment.doc": {
+          "color": "#9D9D9D"
+        },
+        "constant": {
+          "color": "#CC9E00"
+        },
+        "constructor": {
+          "color": "#CBA6F7"
+        },
+        "embedded": {
+          "color": "#CACCCA"
+        },
+        "emphasis": {
+          "font_style": "italic"
+        },
+        "emphasis.strong": {
+          "font_weight": 700
+        },
+        "function": {
+          "color": "#B3C5F3"
+        },
+        "keyword": {
+          "color": "#87B1F6"
+        },
+        "link_text": {
+          "color": "#419CFF",
+          "font_style": "normal"
+        },
+        "link_uri": {
+          "color": "#7faef9",
+          "font_style": "italic"
+        },
+        "number": {
+          "color": "#CC9E00"
+        },
+        "string": {
+          "color": "#A3E09F"
+        },
+        "string.escape": {
+          "color": "#68DC7C"
+        },
+        "string.regex": {
+          "color": "#68DC7C"
+        },
+        "string.special": {
+          "color": "#A3E09F"
+        },
+        "string.special.symbol": {
+          "color": "#A3E09F"
+        },
+        "tag": {
+          "color": "#419CFF"
+        },
+        "text.literal": {
+          "color": "#A3E09F"
+        },
+        "text.code.span": {
+          "color": "#A3E09F"
+        },
+        "title": {
+          "color": "#CC9E00",
+          "font_weight": 600
+        },
+        "type": {
+          "color": "#CBA6F7"
+        },
+        "property": {
+          "color": "#BCC4E0"
+        },
+        "variable.special": {
+          "color": "#419CFF"
+        }
+      }
+    }
+  },
+  "heading_font": "Segoe Script",
+  "background": {
+    "image": "background.jpg",
+    "fit": "cover"
+  },
+  "frames": {
+    "default": {
+      "background": "#1c0530b8",
+      "border": "#ff4fd8",
+      "border_width": 2,
+      "radius": 10,
+      "glow": "#ff4fd8cc",
+      "glow_size": 16,
+      "gap": 4,
+      "strip": {
+        "from": "#ff4fd8d8",
+        "to": "#9b2dffd8",
+        "angle": 90
+      },
+      "strip_height": 26
+    },
+    "sidebar": {
+      "strip_height": 30
+    },
+    "refs": {
+      "strip_height": 32
+    },
+    "commits": {
+      "strip_height": 24
+    },
+    "header": {
+      "gradient": {
+        "from": "#c42ab0e6",
+        "to": "#5a1aa8e6",
+        "angle": 90
+      },
+      "border": "#ffb3f0",
+      "radius": 14,
+      "strip_height": 0
+    },
+    "status_bar": {
+      "gradient": {
+        "from": "#5a1aa8e6",
+        "to": "#c42ab0e6",
+        "angle": 90
+      },
+      "radius": 8,
+      "glow_size": 8,
+      "strip_height": 0
+    },
+    "terminal": {
+      "background": "#0e0218ee",
+      "strip_height": 0
+    }
+  },
+  "margins": {
+    "top": 104,
+    "right": 26,
+    "bottom": 58,
+    "left": 26
+  },
+  "stickers": [
+    {
+      "image": "checker-tall.png",
+      "slot": "top-left",
+      "x": 2,
+      "y": 0,
+      "width": 16,
+      "height": 1200
+    },
+    {
+      "image": "checker-tall.png",
+      "slot": "top-right",
+      "x": 2,
+      "y": 0,
+      "width": 16,
+      "height": 1200
+    },
+    {
+      "image": "checker-wide.png",
+      "slot": "bottom-left",
+      "x": 0,
+      "y": 0,
+      "width": 1600,
+      "height": 16
+    },
+    {
+      "image": "flames.png",
+      "slot": "top",
+      "x": 60,
+      "y": 48,
+      "width": 760,
+      "height": 52
+    },
+    {
+      "image": "skull.png",
+      "slot": "top-left",
+      "x": 236,
+      "y": 6,
+      "width": 86,
+      "height": 86,
+      "above": true
+    },
+    {
+      "image": "star-pink.png",
+      "slot": "top-left",
+      "x": 214,
+      "y": 70,
+      "width": 28,
+      "height": 28,
+      "above": true
+    },
+    {
+      "image": "sparkle.png",
+      "slot": "top-left",
+      "x": 26,
+      "y": 8,
+      "width": 26,
+      "height": 26,
+      "above": true
+    },
+    {
+      "image": "sparkle.png",
+      "slot": "top",
+      "x": -360,
+      "y": 64,
+      "width": 20,
+      "height": 20,
+      "above": true
+    },
+    {
+      "image": "burst-white.png",
+      "slot": "top-right",
+      "x": 22,
+      "y": 4,
+      "width": 160,
+      "height": 96,
+      "above": true
+    },
+    {
+      "image": "star-outline.png",
+      "slot": "top-right",
+      "x": 190,
+      "y": 52,
+      "width": 40,
+      "height": 40,
+      "above": true
+    },
+    {
+      "image": "heart.png",
+      "slot": "left",
+      "x": 0,
+      "y": -40,
+      "width": 58,
+      "height": 52,
+      "above": true
+    },
+    {
+      "image": "star-outline.png",
+      "slot": "right",
+      "x": 2,
+      "y": 120,
+      "width": 46,
+      "height": 46,
+      "above": true
+    },
+    {
+      "image": "burst-pink.png",
+      "slot": "bottom-right",
+      "x": 120,
+      "y": 2,
+      "width": 118,
+      "height": 54,
+      "above": true
+    },
+    {
+      "image": "heart-purple.png",
+      "slot": "bottom-right",
+      "x": 34,
+      "y": 10,
+      "width": 44,
+      "height": 40,
+      "above": true
+    },
+    {
+      "image": "star-green.png",
+      "slot": "bottom-left",
+      "x": 22,
+      "y": 12,
+      "width": 34,
+      "height": 34,
+      "above": true
+    },
+    {
+      "image": "sparkle.png",
+      "slot": "bottom",
+      "x": -120,
+      "y": 26,
+      "width": 22,
+      "height": 22,
+      "above": true
+    }
+  ],
+  "texts": [
+    {
+      "text": "grit",
+      "slot": "top-left",
+      "x": 46,
+      "y": -6,
+      "size": 62,
+      "font": "Segoe Script",
+      "bold": true,
+      "color": "#ff7ae2"
+    },
+    {
+      "text": "★ the rad git client!! ★",
+      "slot": "top-left",
+      "x": 44,
+      "y": 74,
+      "size": 13,
+      "font": "Segoe Script",
+      "color": "#ffffff"
+    },
+    {
+      "text": "Repo: {repo}",
+      "slot": "top-left",
+      "x": 340,
+      "y": 16,
+      "size": 17,
+      "font": "Segoe Script",
+      "color": "#ffffff"
+    },
+    {
+      "text": "♪ on {branch}",
+      "slot": "top-left",
+      "x": 340,
+      "y": 50,
+      "size": 15,
+      "bold": true,
+      "color": "#1a0628",
+      "background": "#a6ff4f",
+      "radius": 8,
+      "padding": 4,
+      "glow": "#a6ff4f"
+    },
+    {
+      "text": "You have {behind} new pulls!",
+      "slot": "top",
+      "x": 60,
+      "y": 22,
+      "size": 24,
+      "bold": true,
+      "font": "Impact",
+      "color": "#e0006e",
+      "gradient": {
+        "from": "#ffffff",
+        "to": "#ffc2ee",
+        "angle": 180
+      },
+      "border": "#ff4fd8",
+      "radius": 24,
+      "padding": 8,
+      "glow": "#ff4fd8",
+      "when": "behind"
+    },
+    {
+      "text": "★ {changes} local changes ★",
+      "slot": "top",
+      "x": 60,
+      "y": 66,
+      "size": 16,
+      "font": "Segoe Script",
+      "color": "#a6ff4f",
+      "when": "changes"
+    },
+    {
+      "text": "{commits} commits!",
+      "slot": "top-right",
+      "x": 56,
+      "y": 36,
+      "size": 19,
+      "bold": true,
+      "font": "Impact",
+      "color": "#2a0438"
+    },
+    {
+      "text": "git ♥ code ♥ deploy",
+      "slot": "bottom-left",
+      "x": 70,
+      "y": 6,
+      "size": 26,
+      "font": "Segoe Script",
+      "color": "#a6ff4f"
+    },
+    {
+      "text": "BETA!",
+      "slot": "bottom-right",
+      "x": 156,
+      "y": 13,
+      "size": 20,
+      "bold": true,
+      "font": "Impact",
+      "color": "#fff35c"
+    },
+    {
+      "text": "WEB 2.0!",
+      "slot": "bottom-right",
+      "x": 262,
+      "y": 16,
+      "size": 15,
+      "bold": true,
+      "font": "Impact",
+      "color": "#ffffff",
+      "background": "#ff4fd8",
+      "border": "#ffffff",
+      "radius": 14,
+      "padding": 5
+    },
+    {
+      "text": "git powered",
+      "slot": "bottom-right",
+      "x": 370,
+      "y": 16,
+      "size": 14,
+      "bold": true,
+      "color": "#1a0628",
+      "background": "#ffffffe6",
+      "border": "#ff4fd8",
+      "radius": 14,
+      "padding": 5
+    }
+  ]
+}

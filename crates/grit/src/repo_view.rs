@@ -19,6 +19,7 @@ use gpui_kit::*;
 
 use crate::nav;
 use crate::prefs;
+use crate::skin::{self, Part};
 use crate::zoom;
 use crate::zoom::upx;
 use grit_core::ObjectId;
@@ -1435,6 +1436,40 @@ impl RepoView {
         self.select(next, cx);
     }
 
+    /// A live value for a skin's texts, by name: see `grit_core::skin::VALUES`.
+    pub fn skin_value(&self, name: &str, cx: &App) -> Option<String> {
+        let status = self
+            .changes
+            .as_ref()
+            .and_then(|c| c.read(cx).status().cloned());
+        match name {
+            "repo" => Some(self.name.to_string()),
+            "branch" => match &status {
+                Some(s) => Some(s.branch.clone().unwrap_or_else(|| "detached".into())),
+                None => self.branch.as_ref().map(ToString::to_string),
+            },
+            "commits" => (!self.commits.is_empty()).then(|| self.commits.len().to_string()),
+            "ahead" => status
+                .filter(|s| s.upstream.is_some())
+                .map(|s| s.ahead.to_string()),
+            "behind" => status
+                .filter(|s| s.upstream.is_some())
+                .map(|s| s.behind.to_string()),
+            "changes" => status.map(|s| {
+                let mut paths: Vec<&str> = s
+                    .staged
+                    .iter()
+                    .chain(&s.unstaged)
+                    .map(|e| e.path.as_str())
+                    .collect();
+                paths.sort_unstable();
+                paths.dedup();
+                paths.len().to_string()
+            }),
+            _ => None,
+        }
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> Div {
         let status = self
             .changes
@@ -1445,6 +1480,7 @@ impl RepoView {
             .filter(|s| s.upstream.is_some())
             .map_or((0, 0), |s| (s.ahead, s.behind));
         let actions = self.render_actions(ahead as usize, behind as usize, cx);
+        let heading_font = skin::heading_font(cx);
         let theme = cx.theme();
         let n = self.commits.len();
         let commits = if n == 1 { "commit" } else { "commits" };
@@ -1490,6 +1526,7 @@ impl RepoView {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .when_some(heading_font, |el, font| el.font_family(font).text_xl())
                     .child(self.name.clone()),
             )
             .when_some(branch, |el, branch| {
@@ -2015,9 +2052,9 @@ impl Render for RepoView {
                     resizable_panel()
                         .size(prefs::panel_size("history", 380., cx))
                         .size_range(px(120.)..px(2000.))
-                        .child(list),
+                        .child(skin::frame(Part::Commits, list, cx)),
                 )
-                .child(resizable_panel().child(self.panel.clone()))
+                .child(resizable_panel().child(skin::frame(Part::Details, self.panel.clone(), cx)))
                 .into_any_element(),
             Page::Local => {
                 let changes = self
@@ -2030,9 +2067,13 @@ impl Render for RepoView {
                         resizable_panel()
                             .size(prefs::panel_size("changes", 300., cx))
                             .size_range(px(240.)..px(800.))
-                            .child(changes),
+                            .child(skin::frame(Part::Changes, changes, cx)),
                     )
-                    .child(resizable_panel().child(self.render_local_pane(cx)))
+                    .child(resizable_panel().child(skin::frame(
+                        Part::Details,
+                        self.render_local_pane(cx),
+                        cx,
+                    )))
                     .into_any_element()
             }
         };
@@ -2057,7 +2098,7 @@ impl Render for RepoView {
                 resizable_panel()
                     .size(prefs::panel_size("refs", 220., cx))
                     .size_range(px(160.)..px(600.))
-                    .child(refs),
+                    .child(skin::frame(Part::Refs, refs, cx)),
             )
             .child(resizable_panel().child(tabs));
         let body = match self.terminal.clone().filter(|_| self.show_terminal) {
@@ -2068,7 +2109,7 @@ impl Render for RepoView {
                     resizable_panel()
                         .size(prefs::panel_size("terminal", 260., cx))
                         .size_range(px(80.)..px(2000.))
-                        .child(terminal),
+                        .child(skin::frame(Part::Terminal, terminal, cx)),
                 )
                 .into_any_element(),
             None => columns.into_any_element(),
@@ -2076,7 +2117,7 @@ impl Render for RepoView {
         v_flex()
             .size_full()
             .on_drop(cx.listener(|this, _: &GraphDrag, _, cx| this.save_graph_width(cx)))
-            .child(self.render_header(cx))
+            .child(skin::frame_bar(Part::Header, self.render_header(cx), cx))
             .children(self.render_notice(cx))
             .child(div().flex_1().min_h_0().child(body))
     }

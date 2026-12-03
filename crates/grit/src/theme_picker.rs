@@ -1,6 +1,7 @@
 //! The list under the theme button: every light and dark theme by name.
 //! Moving through it with the keys shows each theme; Enter or a click keeps
-//! one, and Escape goes back to the theme saved before.
+//! one, and Escape goes back to the theme saved before. Skins are listed
+//! after the themes.
 
 use gpui_kit::component::theme::ThemeRegistry;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -10,6 +11,7 @@ use grit_core::settings::{Settings, ThemeChoice};
 
 use crate::nav;
 use crate::prefs;
+use crate::skin;
 use crate::zoom::{self, upx};
 
 /// A theme choice: a theme's name and whether it is dark.
@@ -78,16 +80,31 @@ impl ThemePicker {
             .collect();
         let mut rows = Vec::new();
         let mut cursor = 0;
-        for (heading, dark) in [("Light", false), ("Dark", true)] {
+        // Skins come last, under their own heading, whatever their mode.
+        let sections = [
+            ("Light", Some(false), false),
+            ("Dark", Some(true), false),
+            ("Skins", None, true),
+        ];
+        for (heading, dark, skins) in sections {
+            let in_section: Vec<&(SharedString, bool)> = themes
+                .iter()
+                .filter(|(name, is_dark)| {
+                    skin::is_skin(name, cx) == skins && dark.is_none_or(|d| d == *is_dark)
+                })
+                .collect();
+            if in_section.is_empty() {
+                continue;
+            }
             rows.push(Row::Heading(heading));
-            for (name, _) in themes.iter().filter(|(_, is_dark)| *is_dark == dark) {
+            for (name, dark) in in_section {
                 let on_screen = *name == current;
                 if on_screen {
                     cursor = rows.len();
                 }
                 rows.push(Row::Choice {
                     label: name.clone(),
-                    pick: (name.clone(), dark),
+                    pick: (name.clone(), *dark),
                     checked: on_screen,
                 });
             }

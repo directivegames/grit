@@ -11,6 +11,7 @@ pub mod remote;
 pub mod repo;
 pub mod scan;
 pub mod settings;
+pub mod skin;
 pub mod status;
 pub mod submodule;
 pub mod update;
