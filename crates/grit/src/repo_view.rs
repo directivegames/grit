@@ -1234,7 +1234,7 @@ impl RepoView {
                                 && this.pending_jump.is_none()
                                 && let Some(head) = head
                             {
-                                this.select(start + head, cx);
+                                this.select_row(start + head, cx);
                                 this.scroll
                                     .scroll_to_item(start + head, ScrollStrategy::Center);
                             }
@@ -1254,20 +1254,27 @@ impl RepoView {
                     && this.pending_jump.take().is_none()
                     && !this.commits.is_empty()
                 {
-                    this.select(0, cx);
+                    this.select_row(0, cx);
                 }
                 cx.notify();
             });
         })
     }
 
-    /// Selects commit row `ix`, keeps it on screen, and shows it in the panel below.
+    /// Selects commit row `ix`, keeps it on screen, shows it in the panel
+    /// below, and switches to the Commits tab.
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.page = Page::Commits;
+        self.select_row(ix, cx);
+    }
+
+    /// Selects commit row `ix` without changing the tab, for the selection
+    /// made when the history loads: a repo with local changes opens on them.
+    fn select_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(id) = self.commits.get(ix).map(|row| row.id) else {
             return;
         };
         self.selected = Some(ix);
-        self.page = Page::Commits;
         self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
