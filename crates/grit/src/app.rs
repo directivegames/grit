@@ -847,8 +847,8 @@ impl GritApp {
             let item = entry.item();
             let theme = cx.theme();
             // Like Fork: a solid yellow folder, a book for a repo, a branch
-            // in the accent colour for a linked worktree, a package for a
-            // submodule.
+            // in the accent colour for a linked worktree, a purple package
+            // for a submodule, so it stands apart from a repo.
             let (icon, color, dim, dirty, kind) = match nodes.get(&item.id) {
                 Some(Node::WorkFolder {
                     path,
@@ -859,7 +859,7 @@ impl GritApp {
                     let (icon, color) = match kind {
                         FolderKind::Main => ("icons/book-marked.svg", theme.muted_foreground),
                         FolderKind::Linked => ("icons/git-branch.svg", theme.info),
-                        FolderKind::Submodule => ("icons/package.svg", theme.muted_foreground),
+                        FolderKind::Submodule => ("icons/package.svg", theme.magenta),
                     };
                     (icon, color, *missing, changed.contains(path), Some(*kind))
                 }

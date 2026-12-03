@@ -591,7 +591,7 @@ impl Render for RefsPanel {
                         (icon("icons/archive.svg", theme.muted_foreground), false)
                     }
                     Some(Node::Submodule { .. }) => {
-                        (icon("icons/package.svg", theme.muted_foreground), false)
+                        (icon("icons/package.svg", theme.magenta), false)
                     }
                     None => (None, false),
                 };

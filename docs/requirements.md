@@ -27,7 +27,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Worktrees from git, with branch and missing folders | `crates/grit-core/src/repo.rs` |
 | Commit history of all branches in date order (never a parent before its child), streamed in chunks of 500 | `crates/grit-core/src/repo.rs` |
 | Commit graph beside the commit list: one coloured lane per line of history, merges drawn as rings, branch and merge lines curved. Lanes keep their column and reuse freed columns; lanes past 24 are cut off | `crates/grit-core/src/graph.rs`, `crates/grit/src/graph_view.rs` |
-| Two resizable panes, tree on the left, commit list on the right. In the tree, as in Fork: folders are solid yellow folders, repos a book, linked worktrees a branch in the accent colour; the branch shows in the repo header, not the tree | `crates/grit/src/app.rs`, `crates/grit/src/repo_view.rs`, `crates/grit/assets/` |
+| Two resizable panes, tree on the left, commit list on the right. In the tree, as in Fork: folders are solid yellow folders, repos a book, linked worktrees a branch in the accent colour, submodules a purple package; the branch shows in the repo header, not the tree | `crates/grit/src/app.rs`, `crates/grit/src/repo_view.rs`, `crates/grit/assets/` |
 | Drop folders on the window; paths on the command line are added the same way | `crates/grit/src/app.rs` |
 | Right-click a top-level row: Remove from grit | `crates/grit/src/app.rs` |
 | A `*` after a repo or worktree with local changes. All are checked in the background at start, after adding or rescanning, and when the window comes back to the front; the open repo's mark follows its status | `crates/grit-core/src/status.rs`, `crates/grit/src/app.rs` |
