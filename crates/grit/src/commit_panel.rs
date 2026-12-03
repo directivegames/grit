@@ -16,7 +16,7 @@ use crate::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
 use grit_core::preview;
 
-use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row};
+use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row, tint_header};
 use crate::file_menu::file_items;
 
 pub enum CommitPanelEvent {
@@ -25,6 +25,9 @@ pub enum CommitPanelEvent {
 }
 
 pub struct CommitPanel {
+    /// The panel's frame in the repo view: the keys are somewhere in the
+    /// panel while it holds them, and the panel's header is tinted.
+    pub frame: FocusHandle,
     repo: PathBuf,
     details: Option<CommitDetails>,
     error: Option<SharedString>,
@@ -52,6 +55,7 @@ impl CommitPanel {
             want_file: None,
             diff: cx.new(DiffView::new),
             files_focus: cx.focus_handle(),
+            frame: cx.focus_handle(),
             files_scroll: UniformListScrollHandle::new(),
             _details_task: None,
             _diff_task: None,
@@ -268,8 +272,9 @@ impl CommitPanel {
 }
 
 impl Render for CommitPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let focused = self.frame.contains_focused(window, cx);
         if let Some(err) = self.error.clone() {
             return div()
                 .p_4()
@@ -315,7 +320,7 @@ impl Render for CommitPanel {
                                         .track_focus(&self.files_focus)
                                         .on_key_down(cx.listener(Self::on_files_key_down))
                                         .child(
-                                            div()
+                                            tint_header(div(), focused, &theme)
                                                 .flex_none()
                                                 .px_2()
                                                 .py_1()

@@ -43,6 +43,8 @@ pub struct Settings {
     pub pinned_tab: bool,
     /// The repo list leaves out submodules, unless the filter finds them.
     pub hide_submodules: bool,
+    /// The repo list on the left is hidden, so the open repo has the whole window.
+    pub hide_sidebar: bool,
     /// The work folder open last, so the next start opens it again.
     pub last_open: Option<PathBuf>,
     /// Where the window was, so the next start opens it there.
@@ -71,6 +73,7 @@ impl Default for Settings {
             preview: BTreeMap::new(),
             pinned_tab: false,
             hide_submodules: false,
+            hide_sidebar: false,
             last_open: None,
             window: None,
         }
@@ -135,6 +138,7 @@ mod tests {
             preview: BTreeMap::from([("markdown".to_string(), true)]),
             pinned_tab: true,
             hide_submodules: true,
+            hide_sidebar: true,
             last_open: Some(tmp.path().join("atlas")),
             window: Some(WindowPlace {
                 x: 40.,

@@ -218,6 +218,23 @@ pub fn frame(part: Part, content: impl IntoElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Like [`frame`], in a panel that `focus` follows: the keys are somewhere
+/// in it while `focus` contains them, which tints the panel's header. A click
+/// in the panel that no list or text box takes gives it the keys, as a click
+/// on its background should.
+pub fn focus_frame(
+    part: Part,
+    focus: &FocusHandle,
+    content: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .size_full()
+        .track_focus(focus)
+        .child(frame(part, content, cx))
+        .into_any_element()
+}
+
 /// Like [`frame`], for a bar as wide as its parent and as tall as its content.
 pub fn frame_bar(part: Part, content: impl IntoElement, cx: &App) -> AnyElement {
     let Some(look) = active(cx) else {

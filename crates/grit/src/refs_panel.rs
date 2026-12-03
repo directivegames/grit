@@ -15,6 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::diff_view::{tint_header, tree_selection};
 use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::branch;
@@ -121,6 +122,9 @@ const STASHES: &str = "sec:stashes";
 const SUBMODULES: &str = "sec:submodules";
 
 pub struct RefsPanel {
+    /// The panel's frame in the repo view: the keys are somewhere in the
+    /// panel while it holds them, and the panel's header is tinted.
+    pub frame: FocusHandle,
     repo: PathBuf,
     refs: Option<Refs>,
     error: Option<SharedString>,
@@ -172,6 +176,7 @@ impl RefsPanel {
         ];
         let mut this = Self {
             repo,
+            frame: cx.focus_handle(),
             refs: None,
             error: None,
             filter,
@@ -545,9 +550,11 @@ fn checkout_event(node: &Node) -> Option<CheckoutRequest> {
 }
 
 impl Render for RefsPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let filter = crate::nav::filter_keys(div().flex_none().p_2(), &self.tree).child(
+        let focused = self.frame.contains_focused(window, cx);
+        let header = tint_header(div(), focused, &theme).flex_none().p_2();
+        let filter = crate::nav::filter_keys(header, &self.tree).child(
             Input::new(&self.filter).small().cleanable(true).prefix(
                 Icon::empty()
                     .path("icons/search.svg")
@@ -569,7 +576,7 @@ impl Render for RefsPanel {
             let menu_panel = panel.clone();
             let head = self.head_branch();
             let remote = self.tag_remote.clone();
-            tree(&self.tree, move |ix, entry, _selected, _window, cx| {
+            tree(&self.tree, move |ix, entry, tree_selected, _window, cx| {
                 let theme = cx.theme();
                 let item = entry.item();
                 let node = nodes.get(&item.id);
@@ -631,6 +638,7 @@ impl Render for RefsPanel {
                 let panel = panel.clone();
                 ListItem::new(ix)
                     .pl(indent)
+                    .children(tree_selection(tree_selected, focused, indent, theme))
                     .on_click(move |event, _, cx| {
                         if event.click_count() != 2 {
                             return;

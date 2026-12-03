@@ -40,7 +40,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Changes",
         &[
-            ("Space or Enter", "Stage or unstage the picked files"),
+            ("Enter", "Stage or unstage the picked files"),
             ("Delete", "Discard or remove what is picked (asks first)"),
             ("Ctrl+Enter", "Commit"),
         ],
@@ -49,6 +49,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         "View",
         &[
             ("F5", "Read the repo again"),
+            ("Space", "Hide or show the repo list, when not typing"),
             ("Ctrl+Shift+H", "Hide or show submodules"),
             ("Ctrl+Shift+T", "Themes"),
             ("Ctrl+Shift+E", crate::app::REVEAL),

@@ -50,7 +50,7 @@ grit asks before anything that is hard to undo, including pushes.
 
 ## Keyboard shortcuts
 
-On macOS, use ⌘ for Ctrl, except Ctrl+Tab and Ctrl+`. Ctrl+/ shows this list in grit, and a button with a shortcut shows it in its tooltip.
+The panel that has the keys has a tinted header, and its selected row is blue; selected rows elsewhere are grey. On macOS, use ⌘ for Ctrl, except Ctrl+Tab and Ctrl+`. Ctrl+/ shows this list in grit, and a button with a shortcut shows it in its tooltip.
 
 | Keys | What it does |
 | --- | --- |
@@ -60,10 +60,11 @@ On macOS, use ⌘ for Ctrl, except Ctrl+Tab and Ctrl+`. Ctrl+/ shows this list i
 | Ctrl+Tab | Back to the repo you had open before |
 | Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
-| Space or Enter | Stage or unstage the picked files |
+| Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files, or remove the picked repo, branch, tag or remote (asks first) |
 | Ctrl+Enter | Commit |
 | F5 | Read the repo again |
+| Space | Hide or show the repo list, when you are not typing |
 | Ctrl+Shift+H | Hide or show submodules |
 | Ctrl+Shift+T | Themes |
 | Ctrl+Shift+E | Show the repo in Explorer (Finder on macOS) |

@@ -59,6 +59,9 @@ impl Drop for Session {
 }
 
 pub struct TerminalView {
+    /// The panel's frame in the repo view: the keys are somewhere in the
+    /// panel while it holds them, and the panel's header is tinted.
+    pub frame: FocusHandle,
     dir: PathBuf,
     session: Option<Session>,
     error: Option<SharedString>,
@@ -80,6 +83,7 @@ impl TerminalView {
             error: None,
             exited: false,
             focus: cx.focus_handle(),
+            frame: cx.focus_handle(),
             marked: None,
             cell_width: px(8.),
         };
@@ -284,9 +288,9 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> Div {
+    fn render_header(&self, focused: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        h_flex()
+        crate::diff_view::tint_header(h_flex(), focused, theme)
             .flex_none()
             .gap_2()
             .px_2()
@@ -450,7 +454,7 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = self.render_header(cx);
+        let header = self.render_header(self.frame.contains_focused(window, cx), cx);
         let (rows, cell_width) = self.render_rows(window, cx);
         self.cell_width = cell_width;
         let entity = cx.entity();

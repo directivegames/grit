@@ -32,7 +32,7 @@ use grit_core::{branch, remote, submodule};
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::{CommitPanel, CommitPanelEvent};
 use crate::confirm::{Question, confirm};
-use crate::diff_view::selection_color;
+use crate::diff_view::{selection_color, tint_header};
 use crate::form::{Form, open_form};
 use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
@@ -113,6 +113,10 @@ pub struct RepoView {
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    /// The frames of the panels this view draws itself, the commits and the
+    /// diff on Local changes: the keys are in a panel while its frame holds
+    /// them, and its header is tinted. The other panels keep their own.
+    frames: [FocusHandle; 2],
     panel: Entity<CommitPanel>,
     page: Page,
     /// The tab was picked, by the user or by the first status read: the
@@ -179,6 +183,7 @@ impl RepoView {
             _watch_task: watch_task,
             _load: Self::load(path.clone(), cx),
             focus: cx.focus_handle(),
+            frames: std::array::from_fn(|_| cx.focus_handle()),
             panel,
             path,
             name: name.into(),
@@ -1291,6 +1296,15 @@ impl RepoView {
         self.page = page;
     }
 
+    /// The open page's main list: the file list on Local changes, the commit
+    /// list in the history. It gets the keys when nothing else should.
+    pub fn main_focus(&self, cx: &App) -> FocusHandle {
+        match (&self.page, &self.changes) {
+            (Page::Local, Some(changes)) => changes.read(cx).list_focus(),
+            _ => self.focus.clone(),
+        }
+    }
+
     /// Shows the local changes or the history, and gives its list the keys.
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
@@ -1622,7 +1636,7 @@ impl RepoView {
         }
     }
 
-    fn render_columns(&self, cx: &mut Context<Self>) -> Div {
+    fn render_columns(&self, focused: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let graph = self.graph_column(cx);
         // The handle on the graph column's right edge: drag it to set the
@@ -1646,7 +1660,7 @@ impl RepoView {
                     cx.notify();
                 }
             }));
-        h_flex()
+        tint_header(h_flex(), focused, theme)
             .flex_none()
             .h(upx(24.))
             .px_4()
@@ -1984,7 +1998,7 @@ impl RepoView {
     }
 
     /// The diff of the selected local file, with a button to move it to the other side.
-    fn render_local_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_local_pane(&self, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(changes) = self.changes.clone() else {
             return div().into_any_element();
@@ -2017,7 +2031,7 @@ impl RepoView {
         v_flex()
             .size_full()
             .child(
-                h_flex()
+                tint_header(h_flex(), focused, &theme)
                     .flex_none()
                     .gap_2()
                     .px_2()
@@ -2050,7 +2064,7 @@ impl RepoView {
                             .label(action.clone())
                             .outline()
                             .small()
-                            .tooltip(shortcuts::tip(&action, "Space"))
+                            .tooltip(shortcuts::tip(&action, "Enter"))
                             .on_click(move |_, _, cx| {
                                 changes.update(cx, |c, cx| c.toggle_selected(cx));
                             }),
@@ -2058,6 +2072,19 @@ impl RepoView {
             )
             .child(div().flex_1().min_h_0().child(diff))
             .into_any_element()
+    }
+}
+
+impl RepoView {
+    /// The frame of the commits list, or of the diff on Local changes.
+    fn own_frame(&self, part: Part) -> &FocusHandle {
+        &self.frames[usize::from(part != Part::Commits)]
+    }
+}
+
+impl Focusable for RepoView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -2084,6 +2111,7 @@ impl Render for RepoView {
             .size_full()
             .into_any_element()
         };
+        let columns_focused = self.own_frame(Part::Commits).contains_focused(window, cx);
         let list = v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -2091,7 +2119,7 @@ impl Render for RepoView {
             .map(|el| match self.file_history.is_some() {
                 true => el.child(self.render_file_history(cx)),
                 false => el
-                    .child(self.render_columns(cx))
+                    .child(self.render_columns(columns_focused, cx))
                     .child(div().flex_1().min_h_0().child(body)),
             });
         let page = match self.page {
@@ -2102,11 +2130,22 @@ impl Render for RepoView {
                         .size(prefs::panel_size("history", 380., cx))
                         .fixed()
                         .size_range(px(120.)..px(2000.))
-                        .child(skin::frame(Part::Commits, list, cx)),
+                        .child(skin::focus_frame(
+                            Part::Commits,
+                            self.own_frame(Part::Commits),
+                            list,
+                            cx,
+                        )),
                 )
-                .child(resizable_panel().child(skin::frame(Part::Details, self.panel.clone(), cx)))
+                .child(resizable_panel().child(skin::focus_frame(
+                    Part::Details,
+                    &self.panel.read(cx).frame,
+                    self.panel.clone(),
+                    cx,
+                )))
                 .into_any_element(),
             Page::Local => {
+                let changes_frame = self.changes.as_ref().map(|c| c.read(cx).frame.clone());
                 let changes = self
                     .changes
                     .clone()
@@ -2118,11 +2157,18 @@ impl Render for RepoView {
                             .size(prefs::panel_size("changes", 300., cx))
                             .fixed()
                             .size_range(px(240.)..px(800.))
-                            .child(skin::frame(Part::Changes, changes, cx)),
+                            .child(match &changes_frame {
+                                Some(frame) => skin::focus_frame(Part::Changes, frame, changes, cx),
+                                None => skin::frame(Part::Changes, changes, cx),
+                            }),
                     )
-                    .child(resizable_panel().child(skin::frame(
+                    .child(resizable_panel().child(skin::focus_frame(
                         Part::Details,
-                        self.render_local_pane(cx),
+                        self.own_frame(Part::Details),
+                        self.render_local_pane(
+                            self.own_frame(Part::Details).contains_focused(window, cx),
+                            cx,
+                        ),
                         cx,
                     )))
                     .into_any_element()
@@ -2139,6 +2185,7 @@ impl Render for RepoView {
                     .child(self.render_tabs(cx)),
             )
             .child(div().flex_1().min_h_0().child(page));
+        let refs_frame = self.refs.as_ref().map(|r| r.read(cx).frame.clone());
         let refs = self
             .refs
             .clone()
@@ -2150,7 +2197,10 @@ impl Render for RepoView {
                     .size(prefs::panel_size("refs", 220., cx))
                     .fixed()
                     .size_range(px(160.)..px(600.))
-                    .child(skin::frame(Part::Refs, refs, cx)),
+                    .child(match &refs_frame {
+                        Some(frame) => skin::focus_frame(Part::Refs, frame, refs, cx),
+                        None => skin::frame(Part::Refs, refs, cx),
+                    }),
             )
             .child(resizable_panel().child(tabs));
         let body = match self.terminal.clone().filter(|_| self.show_terminal) {
@@ -2162,7 +2212,12 @@ impl Render for RepoView {
                         .size(prefs::panel_size("terminal", 260., cx))
                         .fixed()
                         .size_range(px(80.)..px(2000.))
-                        .child(skin::frame(Part::Terminal, terminal, cx)),
+                        .child(skin::focus_frame(
+                            Part::Terminal,
+                            &terminal.read(cx).frame.clone(),
+                            terminal,
+                            cx,
+                        )),
                 )
                 .into_any_element(),
             None => columns.into_any_element(),

@@ -669,13 +669,44 @@ pub fn file_row(
         )
 }
 
-/// A selected row: full colour in the list that has the keys, faint elsewhere.
+/// A selected row: blue in the list that has the keys, grey elsewhere, as
+/// Finder, Fork and VS Code show which list has them. The theme's blue, not
+/// its selection colour, which some themes make too pale to tell apart.
 pub fn selection_color(focused: bool, theme: &Theme) -> Hsla {
     if focused {
-        theme.list_active
+        theme.blue.opacity(0.28)
     } else {
-        theme.list_active.opacity(0.45)
+        theme.muted
     }
+}
+
+/// Tints a panel's header, and darkens its text, while the panel has the keys.
+pub fn tint_header<E: Styled>(el: E, focused: bool, theme: &Theme) -> E {
+    if focused {
+        el.bg(theme.blue.opacity(0.12)).text_color(theme.foreground)
+    } else {
+        el
+    }
+}
+
+/// A tree row's selection in the colours of [`selection_color`]. The tree
+/// paints its own selection one way whatever has the keys, so this covers
+/// it. Goes first among the row's children, so the row's content draws over it.
+///
+/// The row's children sit inside its padding, so this reaches out past it to
+/// the row's edges: `indent` on the left, and the row's own padding (`px_3`
+/// and `py_1`) on the other sides.
+pub fn tree_selection(selected: bool, focused: bool, indent: Pixels, theme: &Theme) -> Option<Div> {
+    selected.then(|| {
+        div()
+            .absolute()
+            .left(-indent)
+            .right(rems(-0.75))
+            .top(rems(-0.25))
+            .bottom(rems(-0.25))
+            .bg(theme.background)
+            .child(div().size_full().bg(selection_color(focused, theme)))
+    })
 }
 
 /// The title over a diff: the path, with the old path first for a rename.

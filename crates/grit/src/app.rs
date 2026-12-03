@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -26,6 +27,7 @@ use grit_core::repo::{self, Worktree};
 use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
 
 use crate::confirm::{Question, confirm};
+use crate::diff_view::tree_selection;
 use crate::prefs;
 use crate::skin::{self, Part};
 use grit_core::status;
@@ -82,6 +84,8 @@ pub struct GritApp {
     /// The left pane and everything in it, to tell whether Ctrl+1 and
     /// Ctrl+2 switch its tabs or the repo view's.
     sidebar_focus: FocusHandle,
+    /// The repo list's frame, outlined while the keys are in the list.
+    sidebar_frame: FocusHandle,
     /// Rows on the Repositories tab that are pinned, to mark them.
     pinned_rows: Rc<HashSet<SharedString>>,
     /// Tree row id → what the row stands for. Rebuilt with the tree.
@@ -114,9 +118,19 @@ pub struct GritApp {
     /// The list under the theme button, and whether it is open.
     theme_picker: Entity<ThemePicker>,
     theme_open: bool,
+    /// The repo list is hidden; Space shows it again.
+    hide_sidebar: bool,
+    /// What had the keys before Space showed the repo list, to have them
+    /// again when it hides.
+    focus_before_list: Option<FocusHandle>,
+    /// When the repo list started sliding in or out, while it is moving.
+    sidebar_slide: Option<Instant>,
     _save_place: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// How long the repo list takes to slide in or out.
+const SIDEBAR_SLIDE: Duration = Duration::from_millis(180);
 
 /// The repo list file. `GRIT_LIBRARY` points grit at another one, for tests.
 /// The settings live next to it.
@@ -211,7 +225,11 @@ impl GritApp {
             tree,
             pinned_tab: settings.pinned_tab,
             hide_submodules: settings.hide_submodules,
+            hide_sidebar: settings.hide_sidebar,
+            focus_before_list: None,
+            sidebar_slide: None,
             sidebar_focus: cx.focus_handle(),
+            sidebar_frame: cx.focus_handle(),
             pinned_rows: Rc::default(),
             nodes: Rc::default(),
             collapsed: HashSet::new(),
@@ -696,6 +714,9 @@ impl GritApp {
     /// Puts the keys in the filter above the repo list, its text selected,
     /// so typing a name and Enter opens that repo.
     fn focus_repo_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hide_sidebar {
+            self.set_hide_sidebar(false, window, cx);
+        }
         self.filter.update(cx, |filter, cx| {
             filter.focus(window, cx);
             filter.select_all(window, cx);
@@ -960,6 +981,95 @@ impl GritApp {
         self.rebuild_tree(cx);
     }
 
+    /// Hides or shows the repo list. Showing it gives it the keys; hiding
+    /// it gives them back to what had them before, or to the open repo.
+    fn set_hide_sidebar(&mut self, hide: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if hide == self.hide_sidebar {
+            return;
+        }
+        if hide {
+            // The keys move when they are in the list, or nowhere at all, so
+            // that a panel always has them once the list is gone.
+            let homeless = match window.focused(cx) {
+                Some(handle) => {
+                    self.sidebar_frame.contains(&handle, window) || !handle.is_rendered(window)
+                }
+                None => true,
+            };
+            if homeless {
+                // A view closed since, or one in another repo, is not drawn:
+                // keys sent to it would go nowhere.
+                let before = self.focus_before_list.take().filter(|handle| {
+                    // The window's own handle is no panel either.
+                    *handle != self.focus
+                        && handle.is_rendered(window)
+                        && !self.sidebar_frame.contains(handle, window)
+                });
+                let target = before
+                    .or_else(|| {
+                        self.selected
+                            .as_ref()
+                            .and_then(|path| self.views.get(path))
+                            .map(|view| view.read(cx).main_focus(cx))
+                            .filter(|handle| handle.is_rendered(window))
+                    })
+                    .unwrap_or_else(|| self.focus.clone());
+                window.focus(&target, cx);
+            }
+        } else {
+            self.focus_before_list = window
+                .focused(cx)
+                .filter(|handle| !self.sidebar_frame.contains(handle, window));
+            self.focus_list(window, cx);
+        }
+        // Turning back mid-slide starts from where the list is now.
+        let done = self
+            .sidebar_slide
+            .map_or(SIDEBAR_SLIDE, |start| start.elapsed().min(SIDEBAR_SLIDE));
+        self.sidebar_slide = Some(Instant::now() - (SIDEBAR_SLIDE - done));
+        self.hide_sidebar = hide;
+        self.save_settings(cx, |s| s.hide_sidebar = hide);
+        cx.notify();
+    }
+
+    /// How much of the repo list shows, from 0 (hidden) to 1, and asks for
+    /// the next frame while it slides.
+    fn sidebar_shown(&mut self, window: &mut Window) -> f32 {
+        let end = if self.hide_sidebar { 0. } else { 1. };
+        let Some(start) = self.sidebar_slide else {
+            return end;
+        };
+        let t = start.elapsed().as_secs_f32() / SIDEBAR_SLIDE.as_secs_f32();
+        if t >= 1. {
+            self.sidebar_slide = None;
+            return end;
+        }
+        window.request_animation_frame();
+        // Fast at first, slowing to a stop.
+        let eased = 1. - (1. - t).powi(3);
+        if self.hide_sidebar { 1. - eased } else { eased }
+    }
+
+    /// Space shows or hides the repo list. It comes after the views have had
+    /// the key, so a view that uses Space itself can stop it first. In a
+    /// text box or the terminal it types a space.
+    fn on_space(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let m = keys.modifiers;
+        if keys.key != "space" || m.control || m.alt || m.shift || m.platform || m.function {
+            return;
+        }
+        let typing = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("Input") || context.contains("Terminal"));
+        if typing {
+            return;
+        }
+        cx.stop_propagation();
+        self.set_hide_sidebar(!self.hide_sidebar, window, cx);
+    }
+
     /// Whether `path` is a submodule of a repo in the list.
     fn is_submodule(&self, path: &Path) -> bool {
         self.submodules
@@ -978,7 +1088,12 @@ impl GritApp {
             self.rebuild_tree(cx);
         }
         // Keep the focus in the list, so Ctrl+1 and Ctrl+2 still switch its
-        // tabs. An empty tab has no tree to hold it.
+        // tabs.
+        self.focus_list(window, cx);
+    }
+
+    /// Gives the keys to the repo list. An empty tab has no tree to hold them.
+    fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.nodes.is_empty() {
             window.focus(&self.sidebar_focus, cx);
         } else {
@@ -1205,7 +1320,8 @@ impl GritApp {
             .collect()
     }
 
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self.sidebar_frame.contains_focused(window, cx);
         let app = cx.entity().downgrade();
         let theme = cx.theme();
         let tab_app = app.clone();
@@ -1219,7 +1335,7 @@ impl GritApp {
             .on_click(move |ix, window, cx| {
                 let _ = tab_app.update(cx, |app, cx| app.show_tab(*ix == 1, window, cx));
             });
-        let header = h_flex()
+        let header = crate::diff_view::tint_header(h_flex(), focused, theme)
             .flex_none()
             .pl_1()
             .pr_1()
@@ -1309,7 +1425,7 @@ impl GritApp {
         let open_id = self.selected.as_deref().map(work_folder_id);
         let changed = self.changed.clone();
         let pinned_rows = (!self.pinned_tab).then(|| self.pinned_rows.clone());
-        let rows = tree(&self.tree, move |ix, entry, _selected, _window, cx| {
+        let rows = tree(&self.tree, move |ix, entry, tree_selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
             let item = entry.item();
             let theme = cx.theme();
@@ -1368,6 +1484,7 @@ impl GritApp {
             let color = if selected { theme.blue } else { color };
             ListItem::new(ix)
                 .pl(indent)
+                .children(tree_selection(tree_selected, focused, indent, theme))
                 .when(selected, |el| {
                     el.child(
                         div()
@@ -1523,8 +1640,9 @@ impl GritApp {
 }
 
 impl Render for GritApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = self.render_sidebar(cx);
+    fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.sidebar_shown(win);
+        let sidebar = self.render_sidebar(win, cx);
         let detail = self.render_detail(cx);
         let background = skin::background(cx);
         let view = self
@@ -1567,6 +1685,7 @@ impl Render for GritApp {
             .min_h_0()
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_app_key))
+            .on_key_down(cx.listener(Self::on_space))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_paths(paths.paths().to_vec(), cx)
             }))
@@ -1582,15 +1701,40 @@ impl Render for GritApp {
                 div().flex_1().min_h_0().child(
                     h_resizable("main")
                         .on_resize(prefs::remember(&[("sidebar", 0)]))
-                        .child(
+                        .child({
+                            // Wide enough for the tabs and buttons at the top.
+                            let range = upx(250.)..px(600.).max(upx(300.));
+                            let size = prefs::panel_size("sidebar", 300., cx);
+                            let open = size.max(range.start).min(range.end);
+                            let sliding = shown < 1.;
                             resizable_panel()
-                                .size(prefs::panel_size("sidebar", 300., cx))
+                                .size(size)
                                 .fixed()
-                                // Wide enough for the tabs and buttons at the top.
-                                .size_range(upx(250.)..px(600.).max(upx(300.)))
+                                .visible(shown > 0.)
+                                // While it slides, the panel narrows and the list
+                                // in it keeps its width and slides out to the left.
+                                .size_range(if sliding { px(0.)..open * shown } else { range })
                                 .bg(theme.sidebar)
-                                .child(skin::frame(Part::Sidebar, sidebar, cx)),
-                        )
+                                .child(
+                                    div().size_full().overflow_hidden().child(
+                                        div()
+                                            .h_full()
+                                            .map(|el| {
+                                                if sliding {
+                                                    el.flex_none().w(open).ml(open * shown - open)
+                                                } else {
+                                                    el.w_full()
+                                                }
+                                            })
+                                            .child(skin::focus_frame(
+                                                Part::Sidebar,
+                                                &self.sidebar_frame,
+                                                sidebar,
+                                                cx,
+                                            )),
+                                    ),
+                                )
+                        })
                         .child(resizable_panel().child(detail)),
                 ),
             )

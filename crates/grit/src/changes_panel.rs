@@ -20,7 +20,7 @@ use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::confirm::{Question, confirm, describe_files};
-use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row};
+use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row, tint_header};
 use crate::file_menu::file_items;
 use crate::nav;
 use crate::zoom::upx;
@@ -50,6 +50,9 @@ impl Side {
 }
 
 pub struct ChangesPanel {
+    /// The panel's frame in the repo view: the keys are somewhere in the
+    /// panel while it holds them, and the panel's header is tinted.
+    pub frame: FocusHandle,
     repo: PathBuf,
     status: Option<Status>,
     error: Option<SharedString>,
@@ -102,6 +105,7 @@ impl ChangesPanel {
             unstaged_scroll: UniformListScrollHandle::new(),
             staged_scroll: UniformListScrollHandle::new(),
             list_focus: cx.focus_handle(),
+            frame: cx.focus_handle(),
             _status_task: None,
             _diff_task: None,
             _action_task: None,
@@ -639,7 +643,7 @@ impl ChangesPanel {
         }
     }
 
-    fn render_section(&mut self, side: Side, cx: &mut Context<Self>) -> Div {
+    fn render_section(&mut self, side: Side, focused: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let count = self.list(side).len();
         let (title, all_label, some_label) = match side {
@@ -675,7 +679,7 @@ impl ChangesPanel {
             .flex_1()
             .min_h_0()
             .child(
-                h_flex()
+                tint_header(h_flex(), focused, &theme)
                     .flex_none()
                     .px_2()
                     .py_1()
@@ -783,7 +787,7 @@ impl ChangesPanel {
     }
 
     /// Up and down walk the unstaged files, then the staged ones, as one
-    /// list. Space or Enter stages or unstages the picked files, Delete
+    /// list. Enter stages or unstages the picked files, Delete
     /// discards them, and Ctrl+A (Cmd+A) picks every file on their side.
     fn on_list_key_down(
         &mut self,
@@ -794,7 +798,7 @@ impl ChangesPanel {
         let keys = &event.keystroke;
         let command = keys.modifiers.control || keys.modifiers.platform;
         match keys.key.as_str() {
-            "space" | "enter" if !command => {
+            "enter" if !command => {
                 cx.stop_propagation();
                 self.toggle_selected(cx);
                 return;
@@ -862,7 +866,8 @@ impl ChangesPanel {
 }
 
 impl Render for ChangesPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.frame.contains_focused(window, cx);
         let theme = cx.theme().clone();
         if let Some(err) = self.error.clone() {
             return div()
@@ -889,8 +894,8 @@ impl Render for ChangesPanel {
                     .min_h_0()
                     .track_focus(&self.list_focus)
                     .on_key_down(cx.listener(Self::on_list_key_down))
-                    .child(self.render_section(Side::Unstaged, cx))
-                    .child(self.render_section(Side::Staged, cx)),
+                    .child(self.render_section(Side::Unstaged, focused, cx))
+                    .child(self.render_section(Side::Staged, focused, cx)),
             )
             .child(self.render_commit_box(cx))
             .into_any_element()
