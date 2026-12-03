@@ -55,6 +55,9 @@ pub struct ChangesPanel {
     error: Option<SharedString>,
     /// The file whose diff shows, by side and path, so it survives a refresh.
     selected: Option<(Side, String)>,
+    /// The row under the mouse, the only one that shows its Stage or
+    /// Unstage button. The others leave the room to the file's folder.
+    hovered: Option<(Side, String)>,
     /// The picked files, all on `marked_side`. The selected file is one of them.
     marked: BTreeSet<String>,
     marked_side: Side,
@@ -90,6 +93,7 @@ impl ChangesPanel {
             selected: None,
             marked: BTreeSet::new(),
             marked_side: Side::Unstaged,
+            hovered: None,
             diff: cx.new(DiffView::new),
             message,
             amend: false,
@@ -533,6 +537,8 @@ impl ChangesPanel {
                     "Stage"
                 };
                 let button_path = path.clone();
+                let hover_path = path.clone();
+                let hovered = self.hovered.as_ref() == Some(&(side, entry.path.clone()));
                 let menu_path = path.clone();
                 let menu_entry = entry.clone();
                 let menu_repo = self.repo.clone();
@@ -546,7 +552,17 @@ impl ChangesPanel {
                     focused,
                     &theme,
                 )
-                .group("file-row")
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    let row = (side, hover_path.clone());
+                    if *over {
+                        this.hovered = Some(row);
+                    } else if this.hovered.as_ref() == Some(&row) {
+                        this.hovered = None;
+                    } else {
+                        return;
+                    }
+                    cx.notify();
+                }))
                 // Click picks; double-click moves the file (or the picked
                 // files it is one of) to the other list.
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -597,22 +613,18 @@ impl ChangesPanel {
                     )
                 })
                 .child(div().flex_1())
-                .child(
-                    div()
-                        .flex_none()
-                        .invisible()
-                        .group_hover("file-row", |s| s.visible())
-                        .child(
-                            Button::new(("row-action", ix))
-                                .label(button_label)
-                                .ghost()
-                                .small()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.move_files(side, &button_path, cx);
-                                })),
-                        ),
-                )
+                .when(hovered, |row| {
+                    row.child(
+                        Button::new(("row-action", ix))
+                            .label(button_label)
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.move_files(side, &button_path, cx);
+                            })),
+                    )
+                })
                 .into_any_element()
             })
             .collect()
