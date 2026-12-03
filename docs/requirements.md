@@ -61,6 +61,9 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | A button above the repo list scans every added folder again and reads every repo's worktrees again | `crates/grit-core/src/library.rs`, `crates/grit/src/app.rs` |
 | The window title shows the version | `crates/grit/src/main.rs` |
 | Terminal under the repo view, shown and hidden by a header button or Ctrl+`: the user's shell (PowerShell, or pwsh when installed, on Windows; the login shell elsewhere) in the work folder, on a pseudo-terminal. Colours, scrollback by the wheel, paste (Ctrl+Shift+V), typed text through the input method. Each work folder keeps its own shell while grit runs; Enter or the restart button starts it again after it exits | `crates/grit/src/terminal_view.rs` |
+| Diff or Preview over a file's diff, in both tabs, for Markdown, HTML, images, documents (PDF, Office, design files, video, fonts) and binary files; each kind keeps the last pick in `settings.json`. Markdown and HTML show as a page (GPUI Kit's text view: no CSS or scripts), with pictures by relative path from the work folder. Images show the version before beside the one after, with dimensions and size. Other files show the system's thumbnail (Windows shell, macOS Quick Look), or the file type's icon when there is none. Versions are read with `git cat-file --filters`, so LFS files show their content. An Open button opens the file in its app, from a temp copy for an older version | `crates/grit-core/src/preview.rs`, `crates/grit/src/diff_view.rs` |
+| Right-click a file in Local changes (Stage or Unstage, Discard) or in a commit's files: Show history, Open, Show in Explorer or Finder, Copy path | `crates/grit/src/file_menu.rs`, `crates/grit/src/changes_panel.rs`, `crates/grit/src/commit_panel.rs` |
+| File history: Show history turns the Commits tab into the commits on HEAD that changed the file (`git log --follow`, so renames are followed), under a banner, without the graph. A row shows that commit with the file picked; older names show beside the summary. Escape or the banner's × goes back to every commit | `crates/grit-core/src/file_history.rs`, `crates/grit/src/repo_view.rs`, `crates/grit/src/commit_panel.rs` |
 
 ## Not done yet
 
@@ -68,6 +71,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 - Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
 - Diff against another parent of a merge commit.
 - Staging or discarding single hunks and lines.
+- Preview: marking the changed parts of a Markdown or HTML page, and a file's history across every branch rather than HEAD.
 - Actions in the refs tree: apply or drop a stash.
 - Terminal: selecting and copying text with the mouse, clickable links, more than one terminal per work folder.
 - Refreshing when a repo changes on disk while the window stays in front.

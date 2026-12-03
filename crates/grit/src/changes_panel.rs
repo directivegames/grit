@@ -12,13 +12,16 @@ use std::path::PathBuf;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::confirm::{Question, confirm, describe_files};
-use crate::diff_view::{DiffView, diff_title, file_row};
+use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row};
+use crate::file_menu::file_items;
 use crate::nav;
 use crate::zoom::upx;
 
@@ -27,6 +30,8 @@ pub enum ChangesEvent {
     Committed,
     /// The user picked a file: show its diff.
     FileSelected,
+    /// Show the commits that changed this file.
+    ShowHistory(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,13 +305,19 @@ impl ChangesPanel {
         let repo = self.repo.clone();
         let title = diff_title(&entry.path, entry.old_path.as_deref());
         let staged = side == Side::Staged;
+        let file = PreviewFile {
+            repo: repo.clone(),
+            path: entry.path.clone(),
+            versions: preview::local_versions(&entry, staged),
+        };
         let task = cx.background_spawn(async move {
             status::local_diff(&repo, &entry, staged).map_err(|e| format!("{e:#}"))
         });
         self._diff_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.diff.update(cx, |d, cx| d.set(title, result, cx))
+                this.diff
+                    .update(cx, |d, cx| d.set(title, result, Some(file), cx))
             });
         }));
         cx.notify();
@@ -522,6 +533,10 @@ impl ChangesPanel {
                     "Stage"
                 };
                 let button_path = path.clone();
+                let menu_path = path.clone();
+                let menu_entry = entry.clone();
+                let menu_repo = self.repo.clone();
+                let panel = cx.entity().downgrade();
                 file_row(
                     id,
                     entry.state.letter(),
@@ -543,6 +558,44 @@ impl ChangesPanel {
                         cx.emit(ChangesEvent::FileSelected);
                     }
                 }))
+                .context_menu(move |menu, _, _| {
+                    let path = menu_path.clone();
+                    let (move_panel, discard_panel, history_panel) =
+                        (panel.clone(), panel.clone(), panel.clone());
+                    let (move_path, discard_path, history_path) =
+                        (path.clone(), path.clone(), path.clone());
+                    let menu = menu
+                        .item(PopupMenuItem::new(button_label).on_click(move |_, _, cx| {
+                            let _ = move_panel
+                                .update(cx, |this, cx| this.move_files(side, &move_path, cx));
+                        }))
+                        .item(PopupMenuItem::new("Discard changes…").on_click(
+                            move |_, window, cx| {
+                                let _ = discard_panel.update(cx, |this, cx| {
+                                    // A file outside the picked ones is discarded alone.
+                                    if !(side == this.marked_side
+                                        && this.marked.contains(&discard_path))
+                                    {
+                                        this.select(side, discard_path.clone(), cx);
+                                        cx.emit(ChangesEvent::FileSelected);
+                                    }
+                                    this.discard_marked(window, cx);
+                                });
+                            },
+                        ))
+                        .separator();
+                    file_items(
+                        menu,
+                        menu_repo.clone(),
+                        path,
+                        preview::local_versions(&menu_entry, side == Side::Staged),
+                        move |_, cx| {
+                            let path = history_path.clone();
+                            let _ = history_panel
+                                .update(cx, |_, cx| cx.emit(ChangesEvent::ShowHistory(path)));
+                        },
+                    )
+                })
                 .child(div().flex_1())
                 .child(
                     div()

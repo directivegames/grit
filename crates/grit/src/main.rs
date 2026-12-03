@@ -10,6 +10,7 @@ mod changes_panel;
 mod commit_panel;
 mod confirm;
 mod diff_view;
+mod file_menu;
 mod form;
 mod graph_view;
 mod nav;

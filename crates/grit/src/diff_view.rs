@@ -1,26 +1,84 @@
 //! Pieces shared by the commit details panel and the local changes panel:
-//! the diff of one file, and a row in a file list.
+//! the diff of one file, or a preview of it, and a row in a file list.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, Theme, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::nav;
+use crate::prefs;
 use crate::zoom::upx;
 use grit_core::diff::{FileDiff, LineKind};
+use grit_core::preview::{self, Kind, Version, Versions};
 
 const DIFF_ROW_HEIGHT: f32 = 20.;
 pub const FILE_ROW_HEIGHT: f32 = 24.;
+/// The long side of a system thumbnail, in pixels.
+const THUMBNAIL_SIZE: u32 = 512;
 
-/// Shows one file's diff, or a note when there is no text to show.
+/// A file the pane can preview: the repo it is in, its path, and where its
+/// two versions are.
+#[derive(Debug, Clone)]
+pub struct PreviewFile {
+    pub repo: PathBuf,
+    pub path: String,
+    pub versions: Versions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Diff,
+    Preview,
+}
+
+/// A loaded preview.
+enum Preview {
+    Loading,
+    Failed(SharedString),
+    /// Markdown or HTML, drawn as a page.
+    Page {
+        kind: Kind,
+        text: SharedString,
+        /// Said over the page, such as that the file was deleted.
+        note: Option<SharedString>,
+    },
+    /// Images or thumbnails, the version before beside the one after.
+    Sides {
+        before: Option<Side>,
+        after: Option<Side>,
+    },
+}
+
+/// One version of a picture or other file.
+struct Side {
+    image: Option<Arc<Image>>,
+    /// Dimensions, size and type, or why there is no picture.
+    info: SharedString,
+}
+
+/// Shows one file's diff, or a preview of it, or a note when there is no text to show.
 pub struct DiffView {
     title: SharedString,
     diff: Option<FileDiff>,
     error: Option<SharedString>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    file: Option<PreviewFile>,
+    kind: Kind,
+    /// The Diff / Preview switch shows: the file is Markdown, HTML, an image,
+    /// a document, or binary.
+    can_preview: bool,
+    mode: Mode,
+    preview: Preview,
+    _preview_task: Option<Task<()>>,
 }
 
 impl DiffView {
@@ -31,11 +89,20 @@ impl DiffView {
             error: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            file: None,
+            kind: Kind::Other,
+            can_preview: false,
+            mode: Mode::Diff,
+            preview: Preview::Loading,
+            _preview_task: None,
         }
     }
 
     /// Arrow keys scroll the diff while it has the focus (after a click in it).
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == Mode::Preview {
+            return;
+        }
         let Some(FileDiff::Text { lines, .. }) = &self.diff else {
             return;
         };
@@ -53,13 +120,16 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Shows `diff`, and offers a preview of `file` when it has one.
     pub fn set(
         &mut self,
         title: impl Into<SharedString>,
         diff: Result<FileDiff, String>,
+        file: Option<PreviewFile>,
         cx: &mut Context<Self>,
     ) {
         self.title = title.into();
+        let binary = matches!(diff, Ok(FileDiff::Binary));
         match diff {
             Ok(diff) => {
                 self.diff = Some(diff);
@@ -70,6 +140,19 @@ impl DiffView {
                 self.error = Some(err.into());
             }
         }
+        self.kind = file.as_ref().map_or(Kind::Other, |f| Kind::of(&f.path));
+        self.can_preview = file.is_some() && (self.kind != Kind::Other || binary);
+        self.file = file;
+        self.preview = Preview::Loading;
+        self._preview_task = None;
+        self.mode = if self.can_preview && prefers_preview(self.kind, cx) {
+            Mode::Preview
+        } else {
+            Mode::Diff
+        };
+        if self.mode == Mode::Preview {
+            self.load_preview(cx);
+        }
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
@@ -78,7 +161,48 @@ impl DiffView {
         self.title = SharedString::default();
         self.diff = None;
         self.error = None;
+        self.file = None;
+        self.can_preview = false;
+        self.mode = Mode::Diff;
+        self.preview = Preview::Loading;
+        self._preview_task = None;
         cx.notify();
+    }
+
+    /// Switches between the diff and the preview, and keeps the pick for
+    /// files of this kind.
+    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        let key = self.kind.key();
+        let _ = prefs::update(cx, |s| {
+            s.preview.insert(key.into(), mode == Mode::Preview);
+        });
+        if mode == Mode::Preview
+            && matches!(self.preview, Preview::Loading)
+            && self._preview_task.is_none()
+        {
+            self.load_preview(cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads the versions the preview needs off the UI thread.
+    fn load_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let kind = self.kind;
+        let task = cx.background_spawn(async move { load_preview(&file, kind) });
+        self._preview_task = Some(cx.spawn(async move |this, cx| {
+            let preview = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.preview = preview;
+                cx.notify();
+            });
+        }));
     }
 
     fn render_lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -128,20 +252,10 @@ impl DiffView {
             })
             .collect()
     }
-}
 
-impl Render for DiffView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_diff(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let note = |text: String, color: Hsla| {
-            div()
-                .p_4()
-                .text_sm()
-                .text_color(color)
-                .child(text)
-                .into_any_element()
-        };
-        let body = match (&self.error, &self.diff) {
+        match (&self.error, &self.diff) {
             (Some(err), _) => note(err.to_string(), theme.danger),
             (None, None) => note(String::new(), theme.muted_foreground),
             (None, Some(FileDiff::Binary)) => note("Binary file.".into(), theme.muted_foreground),
@@ -165,11 +279,178 @@ impl Render for DiffView {
             .font_family(theme.mono_font_family.clone())
             .text_xs()
             .into_any_element(),
+        }
+    }
+
+    fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        match &self.preview {
+            Preview::Loading => note("Loading the preview…".into(), theme.muted_foreground),
+            Preview::Failed(err) => note(err.to_string(), theme.danger),
+            Preview::Page { kind, text, note } => {
+                let id = SharedString::from(format!("preview-{}", self.title));
+                let mut page = match kind {
+                    Kind::Html => TextView::html(id, text.clone()),
+                    _ => TextView::markdown(id, text.clone()),
+                };
+                // Pictures the page names by a relative path come from the
+                // work folder, beside the file. A data URL keeps the default
+                // handling, which a custom source would replace.
+                if let Some(file) = &self.file
+                    && !text.contains("data:image")
+                {
+                    let base = preview::work_file(
+                        &file.repo,
+                        file.path.rsplit_once('/').map_or("", |(dir, _)| dir),
+                    );
+                    page = page.image_source(move |uri| {
+                        let url: &str = uri.as_ref();
+                        if url.contains("://") {
+                            ImageSource::from(uri.clone())
+                        } else {
+                            ImageSource::from(preview::work_file(&base, url))
+                        }
+                    });
+                }
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when_some(note.clone(), |el, text| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .px_4()
+                                .py_1()
+                                .text_xs()
+                                .bg(theme.danger.opacity(0.1))
+                                .text_color(theme.danger)
+                                .child(text),
+                        )
+                    })
+                    .child(
+                        div().flex_1().min_h_0().child(
+                            page.selectable(true)
+                                .scrollable(true)
+                                .size_full()
+                                .px_4()
+                                .py_2(),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            Preview::Sides { before, after } => {
+                let side = |label: &'static str, side: &Side, color: Hsla| {
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .gap_1()
+                        .p_2()
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .gap_2()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .px_1p5()
+                                        .rounded_sm()
+                                        .bg(color.opacity(0.15))
+                                        .text_color(color)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(theme.muted_foreground)
+                                        .child(side.info.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.muted.opacity(0.4))
+                                .p_2()
+                                .child(match &side.image {
+                                    Some(image) => img(image.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::ScaleDown)
+                                        .into_any_element(),
+                                    None => div()
+                                        .text_sm()
+                                        .text_color(theme.muted_foreground)
+                                        .child("No preview")
+                                        .into_any_element(),
+                                }),
+                        )
+                };
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when_some(before.as_ref(), |el, s| {
+                        el.child(side("Before", s, theme.danger))
+                    })
+                    .when_some(after.as_ref(), |el, s| {
+                        el.child(side("After", s, theme.success))
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+impl Render for DiffView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let body = match self.mode {
+            Mode::Diff => self.render_diff(cx),
+            Mode::Preview => self.render_preview(cx),
         };
-        let stats = match &self.diff {
-            Some(FileDiff::Text { added, removed, .. }) => format!("+{added}  −{removed}"),
+        let stats = match (&self.diff, self.mode) {
+            (Some(FileDiff::Text { added, removed, .. }), Mode::Diff) => {
+                format!("+{added}  −{removed}")
+            }
             _ => String::new(),
         };
+        let switch = self.can_preview.then(|| {
+            ButtonGroup::new("diff-mode")
+                .outline()
+                .xsmall()
+                .child(
+                    Button::new("mode-diff")
+                        .label("Diff")
+                        .selected(self.mode == Mode::Diff),
+                )
+                .child(
+                    Button::new("mode-preview")
+                        .label("Preview")
+                        .selected(self.mode == Mode::Preview),
+                )
+                .on_click(cx.listener(|this, clicks: &Vec<usize>, _, cx| {
+                    let mode = if clicks.contains(&1) {
+                        Mode::Preview
+                    } else {
+                        Mode::Diff
+                    };
+                    this.set_mode(mode, cx);
+                }))
+        });
+        let open = self.file.clone().map(|file| {
+            Button::new("open-file")
+                .icon(Icon::empty().path("icons/external-link.svg"))
+                .ghost()
+                .xsmall()
+                .tooltip("Open in its app")
+                .on_click(move |_, _, cx| open_file(file.repo.clone(), file.versions.clone(), cx))
+        });
         v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -186,11 +467,166 @@ impl Render for DiffView {
                         .border_color(theme.border)
                         .child(div().min_w_0().truncate().child(self.title.clone()))
                         .child(div().flex_1())
-                        .child(div().text_color(theme.muted_foreground).child(stats)),
+                        .child(div().text_color(theme.muted_foreground).child(stats))
+                        .children(switch)
+                        .children(open),
                 )
             })
             .child(body)
     }
+}
+
+fn note(text: String, color: Hsla) -> AnyElement {
+    div()
+        .p_4()
+        .text_sm()
+        .text_color(color)
+        .child(text)
+        .into_any_element()
+}
+
+/// Whether files of `kind` open on Preview: as the user last picked, else
+/// Preview for pictures and binary files and Diff for pages.
+fn prefers_preview(kind: Kind, cx: &App) -> bool {
+    prefs::get(cx)
+        .preview
+        .get(kind.key())
+        .copied()
+        .unwrap_or(!matches!(kind, Kind::Markdown | Kind::Html))
+}
+
+/// Reads what the preview of `file` shows. Runs off the UI thread.
+fn load_preview(file: &PreviewFile, kind: Kind) -> Preview {
+    let repo = file.repo.as_path();
+    let Versions { before, after } = &file.versions;
+    match kind {
+        Kind::Markdown | Kind::Html => {
+            let (version, note) = match (after, before) {
+                (Some(after), _) => (after, None),
+                (None, Some(before)) => {
+                    (before, Some("Deleted. This is the version before.".into()))
+                }
+                (None, None) => return Preview::Failed("Nothing to preview.".into()),
+            };
+            match preview::read(repo, version) {
+                Ok(data) => Preview::Page {
+                    kind,
+                    text: String::from_utf8_lossy(&data).into_owned().into(),
+                    note,
+                },
+                Err(err) => Preview::Failed(format!("{err:#}").into()),
+            }
+        }
+        Kind::Image => Preview::Sides {
+            before: before.as_ref().map(|v| picture(repo, v)),
+            after: after.as_ref().map(|v| picture(repo, v)),
+        },
+        Kind::Document | Kind::Other => Preview::Sides {
+            before: before.as_ref().map(|v| thumbnail(repo, v)),
+            after: after.as_ref().map(|v| thumbnail(repo, v)),
+        },
+    }
+}
+
+/// An image file, with its dimensions and size.
+fn picture(repo: &Path, version: &Version) -> Side {
+    let data = match preview::read(repo, version) {
+        Ok(data) => data,
+        Err(err) => return failed_side(err),
+    };
+    let size = preview::human_size(data.len() as u64);
+    let ext = extension(version.path());
+    let info = if ext == "svg" {
+        format!("SVG · {size}")
+    } else {
+        match image::ImageReader::new(std::io::Cursor::new(&data))
+            .with_guessed_format()
+            .ok()
+            .and_then(|r| r.into_dimensions().ok())
+        {
+            Some((w, h)) => format!("{w} × {h} · {size}"),
+            None => size,
+        }
+    };
+    let format = match ext.as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "gif" => ImageFormat::Gif,
+        "webp" => ImageFormat::Webp,
+        "bmp" => ImageFormat::Bmp,
+        "svg" => ImageFormat::Svg,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        _ => ImageFormat::Ico,
+    };
+    Side {
+        image: Some(Arc::new(Image::from_bytes(format, data))),
+        info: info.into(),
+    }
+}
+
+/// The system's thumbnail of any other file, with its size and type.
+fn thumbnail(repo: &Path, version: &Version) -> Side {
+    let file = match preview::on_disk(repo, version) {
+        Ok(file) => file,
+        Err(err) => return failed_side(err),
+    };
+    let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+    let ext = extension(version.path());
+    let kind = if ext.is_empty() {
+        "File".to_string()
+    } else {
+        format!("{} file", ext.to_uppercase())
+    };
+    let info = format!("{kind} · {}", preview::human_size(size));
+    match preview::thumbnail(&file, THUMBNAIL_SIZE) {
+        Ok(Some(thumb)) => Side {
+            image: Some(Arc::new(Image::from_bytes(ImageFormat::Png, thumb.png))),
+            info: if thumb.icon {
+                format!("{info} · no thumbnail").into()
+            } else {
+                info.into()
+            },
+        },
+        _ => Side {
+            image: None,
+            info: info.into(),
+        },
+    }
+}
+
+fn failed_side(err: anyhow::Error) -> Side {
+    Side {
+        image: None,
+        info: format!("{err:#}").into(),
+    }
+}
+
+fn extension(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// Opens a file in the app the system picks for it. A file in the work
+/// folder opens there; an older version opens from a copy in the temp folder.
+pub fn open_file(repo: PathBuf, versions: Versions, cx: &mut App) {
+    let task = cx.background_spawn(async move {
+        let version = versions.after.or(versions.before)?;
+        if let Version::Index(path) = &version {
+            let file = preview::work_file(&repo, path);
+            if file.exists() {
+                return Some(file);
+            }
+        }
+        preview::on_disk(&repo, &version).ok()
+    });
+    cx.spawn(async move |cx| {
+        if let Some(file) = task.await {
+            cx.update(|cx| cx.open_with_system(&file));
+        }
+    })
+    .detach();
 }
 
 /// A file list row: a coloured state letter, the file name, then its folder in grey.

@@ -37,6 +37,8 @@ pub struct Settings {
     pub ui_scale: f32,
     /// Panel sizes in pixels, by panel name, as the user dragged them.
     pub panels: BTreeMap<String, f32>,
+    /// Whether a file kind (`markdown`, `html`, `image`) opens on Preview rather than Diff, as last picked.
+    pub preview: BTreeMap<String, bool>,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             dark_theme: None,
             ui_scale: 1.0,
             panels: BTreeMap::new(),
+            preview: BTreeMap::new(),
         }
     }
 }
@@ -106,6 +109,7 @@ mod tests {
             dark_theme: Some("Nord".into()),
             ui_scale: 1.2,
             panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
+            preview: BTreeMap::from([("markdown".to_string(), true)]),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

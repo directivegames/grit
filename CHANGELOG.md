@@ -3,6 +3,13 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.5.0 (2026-12-03)
+
+- Preview: a Diff / Preview switch over a file's diff, in both tabs. Markdown and HTML show as a page, with pictures the page links to. Images show the old version beside the new one, with their size. PDFs, Office and design files and other binary files show the system's thumbnail (Explorer's on Windows, Quick Look on macOS). grit remembers your pick for each kind of file.
+- An Open button over a file opens it in its app. An older version opens from a copy.
+- Right-click a file in Local changes or in a commit for Show history, Open, Show in Explorer (Finder) and Copy path. Local changes also has Stage or Unstage and Discard there.
+- Show history lists only the commits that changed the file, following renames. Click one to see that commit with the file picked. Esc goes back to every commit.
+
 ## 0.4.0 (2026-12-03)
 
 - Local changes and Commits are now two tabs beside the refs. Switch with Ctrl+1 and Ctrl+2 (⌘1, ⌘2). A repo with local changes opens on Local changes.

@@ -2,8 +2,10 @@
 
 pub mod branch;
 pub mod diff;
+pub mod file_history;
 pub mod graph;
 pub mod library;
+pub mod preview;
 pub mod refs;
 pub mod remote;
 pub mod repo;

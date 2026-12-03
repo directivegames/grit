@@ -21,11 +21,12 @@ use crate::prefs;
 use crate::zoom;
 use crate::zoom::upx;
 use grit_core::ObjectId;
+use grit_core::file_history::{self, FileCommit};
 use grit_core::repo::{self, CommitRow, RefKind};
 use grit_core::{branch, remote, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
-use crate::commit_panel::CommitPanel;
+use crate::commit_panel::{CommitPanel, CommitPanelEvent};
 use crate::confirm::{Question, confirm};
 use crate::diff_view::selection_color;
 use crate::form::{Form, open_form};
@@ -131,6 +132,21 @@ pub struct RepoView {
     terminal: Option<Entity<TerminalView>>,
     show_terminal: bool,
     _subscriptions: Vec<Subscription>,
+    /// The Commits tab shows only the commits that changed one file.
+    file_history: Option<FileHistory>,
+    /// Give the commit list the keys on the next draw.
+    want_focus: bool,
+}
+
+/// The history of one file, shown in place of the commit list.
+struct FileHistory {
+    path: String,
+    commits: Vec<FileCommit>,
+    loading: bool,
+    error: Option<SharedString>,
+    selected: Option<usize>,
+    scroll: UniformListScrollHandle,
+    _load: Task<()>,
 }
 
 impl RepoView {
@@ -170,6 +186,8 @@ impl RepoView {
             web_url: None,
             _web_task: web_task,
             _subscriptions: Vec::new(),
+            file_history: None,
+            want_focus: false,
         }
     }
 
@@ -223,6 +241,13 @@ impl RepoView {
                 |this, _, event: &ChangesEvent, cx| match event {
                     ChangesEvent::Committed => this.reload_history(cx),
                     ChangesEvent::FileSelected => cx.notify(),
+                    ChangesEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
+                },
+            ));
+            self._subscriptions.push(cx.subscribe(
+                &self.panel,
+                |this, _, event: &CommitPanelEvent, cx| match event {
+                    CommitPanelEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
                 },
             ));
             // Redraw the branch, the counts and the local diff when the status
@@ -262,6 +287,7 @@ impl RepoView {
     /// Shows commit `id`: selects its row when it is in the list, else shows
     /// it in the pane alone (a stash is not on any branch).
     fn jump(&mut self, id: ObjectId, cx: &mut Context<Self>) {
+        self.file_history = None;
         self.page = Page::Commits;
         self.page_settled = true;
         if let Some(ix) = self.commits.iter().position(|row| row.id == id) {
@@ -1234,7 +1260,84 @@ impl RepoView {
         cx.notify();
     }
 
+    /// Shows the commits that changed path in the Commits tab, newest first.
+    fn show_file_history(&mut self, path: String, cx: &mut Context<Self>) {
+        self.page = Page::Commits;
+        self.page_settled = true;
+        let (repo, file) = (self.path.clone(), path.clone());
+        let task = cx.background_spawn(async move {
+            file_history::file_history(&repo, &file).map_err(|e| format!("{e:#}"))
+        });
+        let load = cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(history) = this.file_history.as_mut() else {
+                    return;
+                };
+                history.loading = false;
+                match result {
+                    Ok(commits) => history.commits = commits,
+                    Err(err) => history.error = Some(err.into()),
+                }
+                if !history.commits.is_empty() {
+                    this.select_file_commit(0, cx);
+                }
+                cx.notify();
+            });
+        });
+        self.file_history = Some(FileHistory {
+            path,
+            commits: Vec::new(),
+            loading: true,
+            error: None,
+            selected: None,
+            scroll: UniformListScrollHandle::new(),
+            _load: load,
+        });
+        self.want_focus = true;
+        cx.notify();
+    }
+
+    /// Back to every commit, with the commit that was selected there.
+    fn close_file_history(&mut self, cx: &mut Context<Self>) {
+        self.file_history = None;
+        if let Some(ix) = self.selected {
+            self.select(ix, cx);
+        }
+        cx.notify();
+    }
+
+    /// Selects row ix of a file's history and shows that commit, with the file picked.
+    fn select_file_commit(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(history) = self.file_history.as_mut() else {
+            return;
+        };
+        let Some(commit) = history.commits.get(ix) else {
+            return;
+        };
+        let (id, path) = (commit.id, commit.path.clone());
+        history.selected = Some(ix);
+        history.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.panel
+            .update(cx, |panel, cx| panel.show_file(id, path, cx));
+        cx.notify();
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(history) = &self.file_history {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                self.close_file_history(cx);
+                return;
+            }
+            let len = history.commits.len();
+            let page = nav::page(&history.scroll, len);
+            if let Some(next) = nav::step(&event.keystroke.key, history.selected, len, page) {
+                cx.stop_propagation();
+                self.select_file_commit(next, cx);
+            }
+            return;
+        }
         let len = self.commits.len();
         let page = nav::page(&self.scroll, len);
         let Some(next) = nav::step(&event.keystroke.key, self.selected, len, page) else {
@@ -1550,6 +1653,164 @@ impl RepoView {
 }
 
 impl RepoView {
+    /// A file's history in place of the commit list: a banner that says
+    /// whose history it is, then one row per commit, without the graph.
+    fn render_file_history(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let Some(history) = &self.file_history else {
+            return div();
+        };
+        let n = history.commits.len();
+        let count = if history.loading {
+            "loading…".to_string()
+        } else if n == 1 {
+            "1 commit".to_string()
+        } else {
+            format!("{n} commits")
+        };
+        let banner = h_flex()
+            .flex_none()
+            .h(upx(30.))
+            .px_4()
+            .gap_2()
+            .text_sm()
+            .bg(theme.blue.opacity(0.08))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Icon::empty()
+                    .path("icons/file-clock.svg")
+                    .text_color(theme.blue),
+            )
+            .child(div().flex_none().child("History of"))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(history.path.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("· {count} · follows renames")),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("close-file-history")
+                    .icon(Icon::empty().path("icons/x.svg"))
+                    .ghost()
+                    .xsmall()
+                    .tooltip("Back to all commits (Esc)")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_file_history(cx))),
+            );
+        let body = if let Some(err) = history.error.clone() {
+            div()
+                .p_4()
+                .text_sm()
+                .text_color(theme.danger)
+                .child(err)
+                .into_any_element()
+        } else if !history.loading && n == 0 {
+            div()
+                .p_4()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("No commits have this file yet.")
+                .into_any_element()
+        } else {
+            uniform_list(
+                "file-history",
+                n,
+                cx.processor(|this, range, window, cx| this.render_file_rows(range, window, cx)),
+            )
+            .track_scroll(&history.scroll)
+            .size_full()
+            .into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .child(banner)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+
+    fn render_file_rows(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let selection = selection_color(self.focus.is_focused(window), &theme);
+        let Some(history) = &self.file_history else {
+            return Vec::new();
+        };
+        range
+            .filter_map(|ix| history.commits.get(ix).map(|c| (ix, c)))
+            .map(|(ix, commit)| {
+                let selected = history.selected == Some(ix);
+                // An older name, from before a rename.
+                let renamed = (commit.path != history.path).then(|| commit.path.clone());
+                h_flex()
+                    .id(("file-commit", ix))
+                    .w_full()
+                    .h(upx(ROW_HEIGHT))
+                    .px_4()
+                    .gap_3()
+                    .text_sm()
+                    .when(selected, |el| el.bg(selection))
+                    .when(!selected, |el| el.hover(|style| style.bg(theme.list_hover)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.select_file_commit(ix, cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(div().min_w_0().truncate().child(commit.summary.clone()))
+                            .when_some(renamed, |el, old| {
+                                el.child(
+                                    div()
+                                        .flex_none()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .bg(theme.info.opacity(0.15))
+                                        .text_color(theme.info)
+                                        .child(format!("as {old}")),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(upx(110.))
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(commit.author.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(upx(72.))
+                            .text_color(theme.muted_foreground)
+                            .child(commit.short_id.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(upx(120.))
+                            .text_color(theme.muted_foreground)
+                            .child(commit.date.clone()),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     /// The diff of the selected local file, with a button to move it to the other side.
     fn render_local_pane(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
@@ -1629,6 +1890,10 @@ impl RepoView {
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_panels(window, cx);
+        if self.want_focus {
+            self.want_focus = false;
+            window.focus(&self.focus, cx);
+        }
         let body = if let Some(err) = self.error.clone() {
             div()
                 .p_4()
@@ -1649,8 +1914,12 @@ impl Render for RepoView {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(self.render_columns(cx))
-            .child(div().flex_1().min_h_0().child(body));
+            .map(|el| match self.file_history.is_some() {
+                true => el.child(self.render_file_history(cx)),
+                false => el
+                    .child(self.render_columns(cx))
+                    .child(div().flex_1().min_h_0().child(body)),
+            });
         let page = match self.page {
             Page::Commits => v_resizable("repo-split")
                 .on_resize(prefs::remember(&[("history", 0)]))

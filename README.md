@@ -27,6 +27,8 @@ A `*` after a name means the repo has local changes. To take a repo or folder of
 
 - **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
 - **Local changes:** stage, unstage, discard and commit. Your hooks and signing run as they do in a terminal.
+- **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
+- **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
 - **Remotes:** Fetch, Pull, Rebase and Push in the header. Right-click **Remotes** to add one, or a remote to edit or remove it.
 - **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules.

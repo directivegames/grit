@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,14 +14,23 @@ use crate::nav;
 use crate::prefs;
 use crate::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
+use grit_core::preview;
 
-use crate::diff_view::{DiffView, diff_title, file_row};
+use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row};
+use crate::file_menu::file_items;
+
+pub enum CommitPanelEvent {
+    /// Show the commits that changed this file.
+    ShowHistory(String),
+}
 
 pub struct CommitPanel {
     repo: PathBuf,
     details: Option<CommitDetails>,
     error: Option<SharedString>,
     selected_file: Option<usize>,
+    /// The file to select when the commit loading now arrives, by path.
+    want_file: Option<String>,
     diff: Entity<DiffView>,
     files_scroll: UniformListScrollHandle,
     /// The file list's focus: arrow keys move through the files while it has it.
@@ -30,6 +40,8 @@ pub struct CommitPanel {
     _diff_task: Option<Task<()>>,
 }
 
+impl EventEmitter<CommitPanelEvent> for CommitPanel {}
+
 impl CommitPanel {
     pub fn new(repo: PathBuf, cx: &mut Context<Self>) -> Self {
         Self {
@@ -37,6 +49,7 @@ impl CommitPanel {
             details: None,
             error: None,
             selected_file: None,
+            want_file: None,
             diff: cx.new(DiffView::new),
             files_focus: cx.focus_handle(),
             files_scroll: UniformListScrollHandle::new(),
@@ -50,6 +63,7 @@ impl CommitPanel {
         if self.details.as_ref().is_some_and(|d| d.id == id) {
             return;
         }
+        self.want_file = None;
         let repo = self.repo.clone();
         let task = cx.background_spawn(async move {
             diff::commit_details(&repo, id).map_err(|e| format!("{e:#}"))
@@ -60,12 +74,19 @@ impl CommitPanel {
                 match result {
                     Ok(details) => {
                         let has_files = !details.files.is_empty();
+                        let wanted = this
+                            .want_file
+                            .take()
+                            .and_then(|path| details.files.iter().position(|f| f.path == path));
                         this.details = Some(details);
                         this.error = None;
                         this.selected_file = None;
                         this.diff.update(cx, |d, cx| d.clear(cx));
                         if has_files {
-                            this.select_file(0, cx);
+                            let ix = wanted.unwrap_or(0);
+                            this.files_scroll
+                                .scroll_to_item(ix, ScrollStrategy::Nearest);
+                            this.select_file(ix, cx);
                         }
                     }
                     Err(err) => this.error = Some(err.into()),
@@ -75,6 +96,24 @@ impl CommitPanel {
         }));
     }
 
+    /// Shows commit id with the file at path selected, for a file's history.
+    pub fn show_file(&mut self, id: grit_core::ObjectId, path: String, cx: &mut Context<Self>) {
+        if self.details.as_ref().is_some_and(|d| d.id == id) {
+            let ix = self
+                .details
+                .as_ref()
+                .and_then(|d| d.files.iter().position(|f| f.path == path));
+            if let Some(ix) = ix {
+                self.files_scroll
+                    .scroll_to_item(ix, ScrollStrategy::Nearest);
+                self.select_file(ix, cx);
+            }
+            return;
+        }
+        self.show(id, cx);
+        self.want_file = Some(path);
+    }
+
     fn select_file(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(change) = self.details.as_ref().and_then(|d| d.files.get(ix)).cloned() else {
             return;
@@ -82,13 +121,18 @@ impl CommitPanel {
         self.selected_file = Some(ix);
         let repo = self.repo.clone();
         let title = diff_title(&change.path, change.old_path.as_deref());
+        let file = (!change.submodule).then(|| PreviewFile {
+            repo: repo.clone(),
+            path: change.path.clone(),
+            versions: preview::commit_versions(&change),
+        });
         let task = cx.background_spawn(async move {
             diff::file_diff(&repo, &change).map_err(|e| format!("{e:#}"))
         });
         self._diff_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.diff.update(cx, |d, cx| d.set(title, result, cx))
+                this.diff.update(cx, |d, cx| d.set(title, result, file, cx))
             });
         }));
         cx.notify();
@@ -178,6 +222,7 @@ impl CommitPanel {
         let Some(details) = self.details.as_ref() else {
             return Vec::new();
         };
+        let panel = cx.entity().downgrade();
         range
             .filter_map(|ix| details.files.get(ix).map(|f| (ix, f)))
             .map(|(ix, file)| {
@@ -197,6 +242,25 @@ impl CommitPanel {
                     &theme,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.select_file(ix, cx)))
+                .context_menu({
+                    let (repo, path, panel) = (self.repo.clone(), file.path.clone(), panel.clone());
+                    let versions = preview::commit_versions(file);
+                    move |menu, _, _| {
+                        let (path, panel) = (path.clone(), panel.clone());
+                        file_items(
+                            menu,
+                            repo.clone(),
+                            path.clone(),
+                            versions.clone(),
+                            move |_, cx| {
+                                let path = path.clone();
+                                let _ = panel.update(cx, |_, cx| {
+                                    cx.emit(CommitPanelEvent::ShowHistory(path))
+                                });
+                            },
+                        )
+                    }
+                })
                 .into_any_element()
             })
             .collect()
