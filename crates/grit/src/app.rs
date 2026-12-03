@@ -101,6 +101,9 @@ pub struct GritApp {
     _check_changes: Option<Task<()>>,
     /// A submodule being initialized, to open once it is checked out.
     open_after_load: Option<PathBuf>,
+    /// The work folder open when grit last closed, to open again once the
+    /// worktrees and submodules are read.
+    restore: Option<PathBuf>,
     /// The list under the theme button, and whether it is open.
     theme_picker: Entity<ThemePicker>,
     theme_open: bool,
@@ -193,6 +196,7 @@ impl GritApp {
             changed: Rc::default(),
             _check_changes: None,
             open_after_load: None,
+            restore: settings.last_open.clone(),
             theme_picker,
             theme_open: false,
             _subscriptions: subscriptions,
@@ -225,6 +229,9 @@ impl GritApp {
                 this.check_changes(cx);
                 if let Some(path) = this.open_after_load.take() {
                     this.open_folder(&path, cx);
+                }
+                if let Some(path) = this.restore.take() {
+                    this.reopen(&path, cx);
                 }
             });
         })
@@ -260,6 +267,25 @@ impl GritApp {
                 );
                 cx.notify();
             }
+        }
+    }
+
+    /// Opens the work folder that was open when grit last closed, unless the
+    /// user opened another one first. One that is gone is left closed.
+    fn reopen(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.selected.is_some() {
+            return;
+        }
+        let id = work_folder_id(path);
+        if self.nodes.contains_key(&id) {
+            self.open_folder(path, cx);
+            return;
+        }
+        // Not on the Pinned tab: open it without a row to select.
+        let mut all = HashMap::new();
+        self.all_items(&mut all);
+        if let Some(node) = all.remove(&id) {
+            self.open_node(node, cx);
         }
     }
 
@@ -596,13 +622,22 @@ impl GritApp {
     /// Shows the work folder behind row `id` on the right. Returns false when
     /// the row is not a work folder that exists.
     fn select(&mut self, id: &SharedString, cx: &mut Context<Self>) -> bool {
-        let Some(Node::WorkFolder {
+        match self.nodes.get(id).cloned() {
+            Some(node) => self.open_node(node, cx),
+            None => false,
+        }
+    }
+
+    /// Shows the work folder `node` on the right, and remembers it for the
+    /// next start. Returns false when it is not a work folder that exists.
+    fn open_node(&mut self, node: Node, cx: &mut Context<Self>) -> bool {
+        let Node::WorkFolder {
             path,
             branch,
             missing: false,
             parent,
             ..
-        }) = self.nodes.get(id).cloned()
+        } = node
         else {
             return false;
         };
@@ -639,6 +674,10 @@ impl GritApp {
                     ));
                     self.views.insert(path.clone(), view);
                 }
+            }
+            if prefs::get(cx).last_open.as_ref() != Some(&path) {
+                let open = path.clone();
+                self.save_settings(cx, |s| s.last_open = Some(open));
             }
             self.selected = Some(path);
             cx.notify();

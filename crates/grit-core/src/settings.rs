@@ -41,6 +41,8 @@ pub struct Settings {
     pub preview: BTreeMap<String, bool>,
     /// The repo list shows the Pinned tab rather than every repo.
     pub pinned_tab: bool,
+    /// The work folder open last, so the next start opens it again.
+    pub last_open: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -53,6 +55,7 @@ impl Default for Settings {
             panels: BTreeMap::new(),
             preview: BTreeMap::new(),
             pinned_tab: false,
+            last_open: None,
         }
     }
 }
@@ -114,6 +117,7 @@ mod tests {
             panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
             preview: BTreeMap::from([("markdown".to_string(), true)]),
             pinned_tab: true,
+            last_open: Some(tmp.path().join("atlas")),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);
