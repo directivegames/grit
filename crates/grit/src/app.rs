@@ -8,9 +8,9 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::theme::ThemeRegistry;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,11 +21,13 @@ use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
 use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
 
+use crate::confirm::{Question, confirm};
 use crate::prefs;
 use grit_core::status;
 use grit_core::submodule::{self, Submodule};
 
-use crate::repo_view::{RepoView, RepoViewEvent};
+use crate::repo_view::{Page, RepoView, RepoViewEvent};
+use crate::theme_picker::{Pick, ThemePicker, ThemePickerEvent, apply_pick};
 use crate::updater::Updater;
 use crate::zoom;
 
@@ -33,7 +35,7 @@ use crate::zoom;
 #[derive(Clone)]
 enum Node {
     /// A folder added as a group, or a folder inside one.
-    Folder,
+    Folder { path: PathBuf },
     /// A repo's main work folder, one of its linked worktrees, or a submodule.
     WorkFolder {
         path: PathBuf,
@@ -90,6 +92,9 @@ pub struct GritApp {
     _check_changes: Option<Task<()>>,
     /// A submodule being initialized, to open once it is checked out.
     open_after_load: Option<PathBuf>,
+    /// The list under the theme button, and whether it is open.
+    theme_picker: Entity<ThemePicker>,
+    theme_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -112,7 +117,19 @@ impl GritApp {
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(Updater::new);
+        let theme_picker = cx.new(ThemePicker::new);
         let subscriptions = vec![
+            cx.subscribe_in(
+                &theme_picker,
+                window,
+                |this, _, event: &ThemePickerEvent, window, cx| match event {
+                    ThemePickerEvent::Picked(pick) => {
+                        this.theme_open = false;
+                        this.pick_theme(pick.clone(), window, cx);
+                    }
+                    ThemePickerEvent::Dismissed => this.close_theme_picker(window, cx),
+                },
+            ),
             cx.observe(&updater, |_, _, cx| cx.notify()),
             // Coming back to grit after working elsewhere: read the local changes again.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -158,6 +175,8 @@ impl GritApp {
             changed: Rc::default(),
             _check_changes: None,
             open_after_load: None,
+            theme_picker,
+            theme_open: false,
             _subscriptions: subscriptions,
         };
         window.focus(&this.focus, cx);
@@ -404,25 +423,24 @@ impl GritApp {
         }
     }
 
-    /// Shows theme `name` (dark or not) and remembers it. `None` follows the
-    /// system again, between the last light and dark themes picked.
-    fn pick_theme(
-        &mut self,
-        pick: Option<(SharedString, bool)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.save_settings(cx, |s| match pick {
-            Some((name, true)) => {
-                s.dark_theme = Some(name.to_string());
-                s.theme = ThemeChoice::Dark;
-            }
-            Some((name, false)) => {
-                s.light_theme = Some(name.to_string());
-                s.theme = ThemeChoice::Light;
-            }
-            None => s.theme = ThemeChoice::System,
-        });
+    /// Shows the picked theme and remembers it.
+    fn pick_theme(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_settings(cx, |s| apply_pick(s, &pick));
+        let settings = prefs::get(cx).clone();
+        zoom::set_theme(&settings, window, cx);
+        cx.notify();
+    }
+
+    /// Opens the theme list on the theme on screen.
+    fn open_theme_picker(&mut self, cx: &mut Context<Self>) {
+        self.theme_open = true;
+        self.theme_picker.update(cx, |picker, cx| picker.reset(cx));
+        cx.notify();
+    }
+
+    /// Closes the theme list without picking: back to the saved theme.
+    fn close_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_open = false;
         let settings = prefs::get(cx).clone();
         zoom::set_theme(&settings, window, cx);
         cx.notify();
@@ -443,6 +461,18 @@ impl GritApp {
         if !(keys.modifiers.control || keys.modifiers.platform) || keys.modifiers.alt {
             return;
         }
+        let page = match keys.key.as_str() {
+            "1" => Some(Page::Local),
+            "2" => Some(Page::Commits),
+            _ => None,
+        };
+        if let Some(page) = page {
+            if let Some(view) = self.selected.as_ref().and_then(|p| self.views.get(p)) {
+                cx.stop_propagation();
+                view.update(cx, |view, cx| view.show_page(page, window, cx));
+            }
+            return;
+        }
         let scale = prefs::get(cx).ui_scale;
         let next = match keys.key.as_str() {
             "=" | "+" => scale + SCALE_STEP,
@@ -460,13 +490,66 @@ impl GritApp {
         cx.notify();
     }
 
+    /// Asks, then takes the repo or folder at `path` off the list. Its files
+    /// stay on disk.
+    fn ask_remove(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let name = folder_name(&path);
+        let repos = all_repos(&self.library)
+            .iter()
+            .filter(|repo| repo.starts_with(&path))
+            .count();
+        let what = if repos > 1 {
+            format!("{name} and the {repos} repos in it")
+        } else {
+            name.clone()
+        };
+        let app = cx.entity().downgrade();
+        confirm(
+            Question {
+                title: format!("Remove {name} from grit?").into(),
+                body: format!(
+                    "Takes {what} off the list. Nothing is deleted: the files stay on disk, and you can drop the folder here again to add it back."
+                )
+                .into(),
+                ok: "Remove".into(),
+                danger: false,
+            },
+            window,
+            cx,
+            move |_, cx| {
+                let _ = app.update(cx, |app, cx| app.remove_entry(&path, cx));
+            },
+        );
+    }
+
     fn remove_entry(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.library.remove(path) {
-            if let Err(err) = self.library.save(&self.library_file) {
-                self.status = Some(format!("Cannot save the repo list: {err:#}").into());
-            }
-            self.rebuild_tree(cx);
+        let before = all_repos(&self.library);
+        if !self.library.remove(path) {
+            return;
         }
+        if let Err(err) = self.library.save(&self.library_file) {
+            self.status = Some(format!("Cannot save the repo list: {err:#}").into());
+        } else {
+            self.status = Some(format!("Removed {} from the list", folder_name(path)).into());
+        }
+        // Close what was open from the removed repos: the repo itself, a
+        // submodule inside it, or one of its worktrees.
+        let after = all_repos(&self.library);
+        let gone: Vec<PathBuf> = before.into_iter().filter(|r| !after.contains(r)).collect();
+        let worktrees = &self.worktrees;
+        let went = |open: &PathBuf| {
+            gone.iter().any(|repo| {
+                open.starts_with(repo)
+                    || worktrees
+                        .get(repo)
+                        .is_some_and(|list| list.iter().any(|w| &w.path == open))
+            })
+        };
+        self.views.retain(|open, _| !went(open));
+        if self.selected.as_ref().is_some_and(went) {
+            self.selected = None;
+        }
+        self.rebuild_tree(cx);
     }
 
     /// Follows the tree's selection, from a click or the arrow keys.
@@ -497,6 +580,10 @@ impl GritApp {
                 None => {
                     let view = cx.new(|cx| {
                         let mut view = RepoView::new(path.clone(), branch, cx);
+                        // Open on the local changes when the last check saw some.
+                        if self.changed.contains(&path) {
+                            view.start_on(Page::Local);
+                        }
                         if let Some((parent, name)) = parent {
                             view.set_parent(parent, name);
                         }
@@ -569,6 +656,7 @@ impl GritApp {
                     name,
                     path,
                     repos: members,
+                    ..
                 } => {
                     if let Some(item) = self.group_item(name, path, members, &mut nodes) {
                         groups.push((name.to_lowercase(), item));
@@ -639,10 +727,12 @@ impl GritApp {
         }
 
         // A folder whose name matches keeps everything in it.
+        #[allow(clippy::too_many_arguments)]
         fn build(
             app: &GritApp,
             id: SharedString,
             label: String,
+            path: PathBuf,
             dir: Dir,
             keep_all: bool,
             nodes: &mut HashMap<SharedString, Node>,
@@ -655,7 +745,8 @@ impl GritApp {
                     build(
                         app,
                         format!("{id}/{name}").into(),
-                        name,
+                        name.clone(),
+                        path.join(&name),
                         sub,
                         keep_all,
                         nodes,
@@ -672,7 +763,7 @@ impl GritApp {
             if children.is_empty() && !app.query.is_empty() {
                 return None;
             }
-            nodes.insert(id.clone(), Node::Folder);
+            nodes.insert(id.clone(), Node::Folder { path });
             let expanded = app.is_open(&id);
             Some(
                 TreeItem::new(id, label)
@@ -684,6 +775,7 @@ impl GritApp {
             self,
             format!("group:{}", root.display()).into(),
             name.to_string(),
+            root.to_path_buf(),
             top,
             false,
             nodes,
@@ -813,14 +905,30 @@ impl GritApp {
                     .disabled(self.rescanning || self.library.entries.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
             )
-            .child(
-                Button::new("theme")
-                    .icon(Icon::empty().path("icons/palette.svg"))
-                    .ghost()
-                    .xsmall()
-                    .tooltip("Theme")
-                    .dropdown_menu(move |menu, _, cx| theme_menu(menu, app.clone(), cx)),
-            );
+            .child({
+                let picker = self.theme_picker.clone();
+                Popover::new("theme-popover")
+                    .anchor(Anchor::TopRight)
+                    .open(self.theme_open)
+                    .on_open_change(move |open, window, cx| {
+                        let _ = app.update(cx, |app, cx| {
+                            if *open {
+                                app.open_theme_picker(cx);
+                            } else {
+                                app.close_theme_picker(window, cx);
+                            }
+                        });
+                    })
+                    .track_focus(&picker.focus_handle(cx))
+                    .trigger(
+                        Button::new("theme")
+                            .icon(Icon::empty().path("icons/palette.svg"))
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Theme"),
+                    )
+                    .content(move |_, _, _| picker.clone())
+            });
         if self.library.entries.is_empty() {
             return v_flex()
                 .size_full()
@@ -927,22 +1035,20 @@ impl GritApp {
                     let _ = app.update(cx, |app, cx| app.initialize(path, parent, name, cx));
                 }));
             }
-            // Only top-level rows can be removed; a repo inside a group goes with its group.
-            if entry.depth() != 0 {
+            // Repos and folders come off the list; worktrees and submodules
+            // belong to their repo.
+            let Some(path) = menu_nodes.get(&entry.item().id).and_then(removable) else {
                 return menu;
-            }
-            let id = entry.item().id.clone();
-            let path = id.split_once(':').map(|(_, p)| PathBuf::from(p));
-            let Some(path) = path else { return menu };
+            };
             let app = app.clone();
             let _ = cx;
             menu.item(
-                PopupMenuItem::new("Remove from grit").on_click(move |_, _, cx| {
-                    let _ = app.update(cx, |app, cx| app.remove_entry(&path, cx));
+                PopupMenuItem::new("Remove from grit…").on_click(move |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| app.ask_remove(path.clone(), window, cx));
                 }),
             )
         });
-        let filter = div().flex_none().px_2().pb_2().child(
+        let filter = crate::nav::filter_keys(div().flex_none().px_2().pb_2(), &self.tree).child(
             Input::new(&self.filter).small().cleanable(true).prefix(
                 Icon::empty()
                     .path("icons/search.svg")
@@ -954,7 +1060,31 @@ impl GritApp {
             .size_full()
             .child(header)
             .child(filter)
-            .child(crate::nav::tree_keys(div().flex_1().min_h_0(), &self.tree).child(rows))
+            .child(
+                crate::nav::tree_keys(
+                    div().flex_1().min_h_0(),
+                    &self.tree,
+                    Some(self.filter.focus_handle(cx)),
+                )
+                // Delete (Cmd+Backspace on macOS) removes the row from the list.
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let keys = &event.keystroke;
+                    let delete = keys.key == "delete"
+                        || (keys.key == "backspace" && keys.modifiers.platform);
+                    if !delete {
+                        return;
+                    }
+                    let tree = this.tree.read(cx);
+                    let Some(id) = tree.selected_item().map(|item| item.id.clone()) else {
+                        return;
+                    };
+                    if let Some(path) = this.nodes.get(&id).and_then(removable) {
+                        cx.stop_propagation();
+                        this.ask_remove(path, window, cx);
+                    }
+                }))
+                .child(rows),
+            )
             .into_any_element()
     }
 
@@ -1036,35 +1166,6 @@ fn folder_color() -> Hsla {
     hsla(42. / 360., 0.92, 0.62, 1.)
 }
 
-/// The theme menu: follow the system, or one light or dark theme by name.
-fn theme_menu(menu: PopupMenu, app: WeakEntity<GritApp>, cx: &App) -> PopupMenu {
-    let follows = prefs::get(cx).theme == ThemeChoice::System;
-    let current = cx.theme().theme_name().clone();
-    let themes: Vec<(SharedString, bool)> = ThemeRegistry::global(cx)
-        .sorted_themes()
-        .iter()
-        .map(|theme| (theme.name.clone(), theme.mode.is_dark()))
-        .collect();
-    let item = |label: SharedString, checked: bool, pick: Option<(SharedString, bool)>| {
-        let app = app.clone();
-        PopupMenuItem::new(label)
-            .checked(checked)
-            .on_click(move |_, window, cx| {
-                let pick = pick.clone();
-                let _ = app.update(cx, |app, cx| app.pick_theme(pick, window, cx));
-            })
-    };
-    let mut menu = menu.item(item("Follow the system".into(), follows, None));
-    for (heading, dark) in [("Light", false), ("Dark", true)] {
-        menu = menu.separator().label(heading);
-        for (name, is_dark) in themes.iter().filter(|(_, is_dark)| *is_dark == dark) {
-            let checked = *name == current;
-            menu = menu.item(item(name.clone(), checked, Some((name.clone(), *is_dark))));
-        }
-    }
-    menu
-}
-
 /// Reads the worktrees of `repos`, and the submodules of each work folder.
 /// Slow on many repos, so it runs off the UI thread.
 fn read_folders(repos: Vec<PathBuf>) -> Folders {
@@ -1097,6 +1198,20 @@ fn all_repos(library: &Library) -> Vec<PathBuf> {
             Entry::Group { repos, .. } => repos.clone(),
         })
         .collect()
+}
+
+/// The folder a row's Remove takes off the list: a repo or a folder of a
+/// group. Worktrees and submodules come and go with their repo.
+fn removable(node: &Node) -> Option<PathBuf> {
+    match node {
+        Node::Folder { path } => Some(path.clone()),
+        Node::WorkFolder {
+            path,
+            kind: FolderKind::Main,
+            ..
+        } => Some(path.clone()),
+        Node::WorkFolder { .. } => None,
+    }
 }
 
 /// Row id for a work folder. Top-level ids carry the path after the first `:`.

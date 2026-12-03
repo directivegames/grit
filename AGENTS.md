@@ -7,7 +7,7 @@ grit is a desktop git GUI in the style of Fork, in Rust with GPUI and GPUI Kit. 
 ## Where things are
 
 - `crates/grit-core`: git and storage. No UI code and no GPUI dependency; the app uses `grit_core::ObjectId` instead of depending on `gix` itself.
-- `crates/grit`: the GPUI app. `app.rs` is the window (repo tree on the left, a `RepoView` on the right). `repo_view.rs` is one repo in three columns (refs, history with a detail pane under it, local changes), and each panel has its own module.
+- `crates/grit`: the GPUI app. `app.rs` is the window (repo tree on the left, a `RepoView` on the right). `repo_view.rs` is one repo: refs on the left, and two tabs beside them (local changes with a diff, and history with a detail pane under it). Each panel has its own module.
 - `xtask`, `platform/`, `.github/`: packaging and releases. See [docs/development.md](docs/development.md).
 - [docs/requirements.md](docs/requirements.md): what grit must do, a table of what is done and which files do it, and a list of what is not done yet.
 

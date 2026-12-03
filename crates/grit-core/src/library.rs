@@ -14,11 +14,16 @@ use crate::scan::{self, DEFAULT_MAX_DEPTH};
 pub enum Entry {
     /// A repo added on its own.
     Repo { path: PathBuf },
-    /// A folder that was added as a whole. `repos` is what the last scan found.
+    /// A folder that was added as a whole. `repos` is what the last scan
+    /// found, less what was removed from the list.
     Group {
         name: String,
         path: PathBuf,
         repos: Vec<PathBuf>,
+        /// Repos and folders inside it that were removed from the list, so
+        /// a rescan leaves them out. They stay on disk.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hidden: Vec<PathBuf>,
     },
 }
 
@@ -97,10 +102,25 @@ impl Library {
     /// - A repo, or a linked worktree, adds its main repo.
     /// - Any other folder is scanned and added as a group of the repos inside
     ///   it. Dropping a folder that is already a group scans it again.
+    /// - A repo or folder that was removed from a group comes back into it.
     pub fn add(&mut self, dropped: &Path) -> Result<Added> {
         if !dropped.is_dir() {
             bail!("{} is not a folder", dropped.display());
         }
+        let repo = scan::repo_root(dropped);
+        let target = repo.clone().unwrap_or_else(|| scan::normalize(dropped));
+        if let Some(group) = self.unhide(&target) {
+            let added = self.scan_in(&group)?;
+            return Ok(match repo {
+                Some(repo) => Added::Repo(repo),
+                None => added,
+            });
+        }
+        self.scan_in(dropped)
+    }
+
+    /// [`Self::add`], leaving out what was removed from a group.
+    fn scan_in(&mut self, dropped: &Path) -> Result<Added> {
         if let Some(repo) = scan::repo_root(dropped) {
             if self.contains_repo(&repo) {
                 return Ok(Added::AlreadyTracked(repo));
@@ -110,7 +130,18 @@ impl Library {
         }
 
         let path = scan::normalize(dropped);
-        let repos = scan::scan(&path, DEFAULT_MAX_DEPTH);
+        let existing = self
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Group { .. }) && same_path(e.path(), &path));
+        let hidden = match existing.map(|ix| &self.entries[ix]) {
+            Some(Entry::Group { hidden, .. }) => hidden.clone(),
+            _ => Vec::new(),
+        };
+        let repos: Vec<PathBuf> = scan::scan(&path, DEFAULT_MAX_DEPTH)
+            .into_iter()
+            .filter(|r| !hidden.iter().any(|h| is_within(r, h)))
+            .collect();
         if repos.is_empty() {
             bail!("no git repos in {}", path.display());
         }
@@ -128,11 +159,8 @@ impl Library {
             name,
             path: path.clone(),
             repos,
+            hidden,
         };
-        let existing = self
-            .entries
-            .iter()
-            .position(|e| matches!(e, Entry::Group { .. }) && same_path(e.path(), &path));
         match existing {
             Some(index) => self.entries[index] = group,
             None => self.entries.push(group),
@@ -152,16 +180,73 @@ impl Library {
             .collect();
         groups
             .iter()
-            .filter_map(|path| self.add(path).err().map(|err| format!("{err:#}")))
+            .filter_map(|path| {
+                if !path.is_dir() {
+                    return Some(format!("{} is not a folder", path.display()));
+                }
+                self.scan_in(path).err().map(|err| format!("{err:#}"))
+            })
             .collect()
     }
 
-    /// Removes the top-level entry at `path`. Returns false when there is none.
+    /// Takes `path` off the list: a top-level repo or group, or a repo or
+    /// folder inside a group. Nothing on disk changes. A group left with no
+    /// repos goes too. Returns false when `path` is not on the list.
     pub fn remove(&mut self, path: &Path) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| !same_path(e.path(), path));
-        self.entries.len() != before
+        if self.entries.len() != before {
+            return true;
+        }
+        let mut removed = false;
+        for entry in &mut self.entries {
+            if let Entry::Group {
+                path: root,
+                repos,
+                hidden,
+                ..
+            } = entry
+                && is_within(path, root)
+                && repos.iter().any(|r| is_within(r, path))
+            {
+                repos.retain(|r| !is_within(r, path));
+                hidden.push(path.to_path_buf());
+                removed = true;
+            }
+        }
+        self.entries
+            .retain(|e| !matches!(e, Entry::Group { repos, .. } if repos.is_empty()));
+        removed
     }
+
+    /// Forgets that `target`, or anything inside it, was removed from a
+    /// group. Returns that group's folder.
+    fn unhide(&mut self, target: &Path) -> Option<PathBuf> {
+        let mut found = None;
+        for entry in &mut self.entries {
+            if let Entry::Group {
+                path: root, hidden, ..
+            } = entry
+                && hidden.iter().any(|h| is_within(h, target))
+            {
+                hidden.retain(|h| !is_within(h, target));
+                found = Some(root.clone());
+            }
+        }
+        found
+    }
+}
+
+/// Whether `path` is `folder` or inside it, comparing as [`same_path`] does.
+fn is_within(path: &Path, folder: &Path) -> bool {
+    let mut path = Some(path);
+    while let Some(p) = path {
+        if same_path(p, folder) {
+            return true;
+        }
+        path = p.parent();
+    }
+    false
 }
 
 /// Windows paths are case-insensitive; compare them that way everywhere.
@@ -238,6 +323,45 @@ mod tests {
     }
 
     #[test]
+    fn removing_inside_a_group_keeps_it_out_of_rescans_and_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scan::normalize(tmp.path());
+        mk_repo(&root.join("a"));
+        mk_repo(&root.join("sub").join("b"));
+        mk_repo(&root.join("sub").join("c"));
+        let mut lib = Library::default();
+        lib.add(&root).unwrap();
+
+        assert!(lib.remove(&root.join("a")));
+        assert!(!lib.contains_repo(&root.join("a")));
+        assert!(
+            root.join("a").join(".git").is_dir(),
+            "the repo stays on disk"
+        );
+        assert!(lib.remove(&root.join("sub")));
+        assert!(lib.entries.is_empty(), "a group with no repos left goes");
+
+        let mut lib = Library::default();
+        lib.add(&root).unwrap();
+        lib.remove(&root.join("sub"));
+        assert!(lib.rescan().is_empty());
+        assert!(
+            !lib.contains_repo(&root.join("sub").join("b")),
+            "rescan keeps it out"
+        );
+        assert!(lib.contains_repo(&root.join("a")));
+        assert!(!lib.remove(&root.join("elsewhere")));
+
+        // Dropping a removed folder again brings it back into its group.
+        assert!(matches!(
+            lib.add(&root.join("sub")).unwrap(),
+            Added::Group { .. }
+        ));
+        assert!(lib.contains_repo(&root.join("sub").join("c")));
+        assert_eq!(lib.entries.len(), 1);
+    }
+
+    #[test]
     fn folder_without_repos_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(Library::default().add(tmp.path()).is_err());
@@ -258,6 +382,7 @@ mod tests {
                     name: "g".into(),
                     path: "C:/g".into(),
                     repos: vec!["C:/g/x".into()],
+                    hidden: vec!["C:/g/y".into()],
                 },
             ],
         };

@@ -2,143 +2,72 @@
 
 # grit
 
-A fast desktop git client for people who work in many repos and worktrees at once.
+A fast desktop git client for people who work in many repos and worktrees at once. All your repos, worktrees and submodules sit in one list on the left; the one you pick opens on the right. Runs on Windows and macOS.
 
-grit keeps all your repos, and each repo's worktrees and submodules, in a list on the left. The repo you pick opens on the right. Switching repos is one click, and the list stays where it was. It stays fast on large repos with Git LFS, submodules and worktrees.
-
-grit runs on Windows and macOS.
+![grit showing a repo's commit graph, with the repo list on the left and a commit's diff below](docs/images/history.png)
 
 ## Install
 
-Download the latest release from the [releases page](https://github.com/directivegames/grit/releases/latest):
+Download from the [releases page](https://github.com/directivegames/grit/releases/latest):
 
-- **Windows 10 or 11 (64-bit):** `grit-<version>-windows-x64-setup.exe`. The installer asks whether to install for you only (no administrator rights needed) or for all users.
-- **macOS 11 or later:** `grit-<version>-macos-universal.dmg`. Open it and drag grit.app to Applications.
+- **Windows 10 or 11:** `grit-<version>-windows-x64-setup.exe`
+- **macOS 11 or later:** `grit-<version>-macos-universal.dmg`
 
-grit needs [git](https://git-scm.com) on your PATH. On macOS, the Xcode command line tools include it (`xcode-select --install`).
+grit needs [git](https://git-scm.com) on your PATH.
 
-### First start
-
-The builds are not code-signed yet, so your system warns the first time you open grit:
-
-- **Windows:** SmartScreen says it protected your PC. Choose **More info**, then **Run anyway**.
-- **macOS:** macOS says it cannot check the app. Try to open grit.app once, then go to **System Settings › Privacy & Security** and choose **Open Anyway**. Or run this in Terminal:
-
-  ```sh
-  xattr -dr com.apple.quarantine /Applications/grit.app
-  ```
-
-Only do this if you downloaded grit from the releases page above.
+The builds are not signed yet, so the first start shows a warning. On Windows, choose **More info**, then **Run anyway**. On macOS, open grit once, then choose **Open Anyway** in **System Settings › Privacy & Security**. Only do this for grit from the releases page.
 
 ## Getting started
 
-Drop folders on the grit window to add repos:
+Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-- **A repo:** adds that repo.
-- **A worktree:** adds the repo it belongs to.
-- **Any other folder:** grit looks inside it for repos and adds them as a group named after the folder, keeping the sub-folders they are in. Drop the same folder again to pick up repos added since.
-
-You can also pass folders on the command line, and they are added the same way:
-
-```powershell
-grit D:\code
-```
-
-Submodules sit under the repo or worktree that holds them, and open like any repo. The header then names the repo that holds the submodule; click that name to go back to it. A submodule that is not checked out yet is greyed out: right-click it and choose **Initialize** to check it out, with any submodules inside it.
-
-A `*` after a repo, worktree or submodule's name means it has local changes: files to stage or commit, or untracked files. grit checks every repo when it starts and when you come back to its window.
-
-Type in the filter box above the list to find a repo or worktree by name. Right-click a top-level row and choose **Remove from grit** to stop tracking it. Nothing on disk is deleted.
-
-The refresh button above the list scans the added folders again and picks up repos and worktrees created or removed since.
+A `*` after a name means the repo has local changes. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted.
 
 ## What you can do
 
-**Browse history**
+- **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
+- **Local changes:** stage, unstage, discard and commit. Your hooks and signing run as they do in a terminal.
+- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
+- **Remotes:** Fetch, Pull, Rebase and Push in the header. Right-click **Remotes** to add one, or a remote to edit or remove it.
+- **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules.
+- **Terminal:** your own shell in the repo's folder, under the repo view.
+- **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
 
-- See the commits of all branches, newest first, with a commit graph.
-- Click a commit to see its message, author, parents, the files it changed, and the diff of each file.
+grit asks before anything that is hard to undo, including pushes.
 
-**Branches, tags and more**
+![The Local changes tab, with unstaged and staged files, a file's diff, and the commit box](docs/images/local.png)
 
-- The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders. A `*` after a submodule means it has changes. Double-click a submodule, or right-click it and choose **Open**, to open it. One that is not checked out yet is initialized first.
-- Click a ref to jump to its commit. The filter box searches every section.
-- Double-click a branch to check it out. A remote branch gets a local branch of the same name that tracks it. grit asks before it switches.
-- Right-click a branch to check it out, merge it into the branch you are on, make a new branch from it, rename it, push it to the remote or delete it. Right-click **Branches** to make a branch from the commit you are on, or a commit to make one there. A new branch is checked out unless you untick the box.
-- Deleting a branch asks first, and says when its commits are on no other branch and would be lost. Deleting a remote branch asks first too.
-- Right-click **Submodules** to add a submodule, check out all of them at the commits the repo records (**Update**), or copy their URLs from `.gitmodules` (**Sync**). Right-click one submodule to open, update, sync or remove it. Removing asks first, deletes the submodule's folder and its clone, and stages the removal for you to commit.
-- Right-click a commit and choose **Create tag here** to tag it. Add a message for an annotated tag.
-- Right-click a tag to delete it, push it to the remote, or delete it from the remote.
+![The menu for a branch in the refs tree](docs/images/branches.png)
 
-**Local changes and committing**
-
-- See unstaged and staged files, and click a file to see its diff.
-- Pick several files with Ctrl-click (⌘-click on macOS) or Shift-click, or all of them with Ctrl+A.
-- Stage or unstage the picked files with a double-click, their button, Space or Enter, or stage and unstage everything at once.
-- Discard the picked files' changes with the undo button or the Delete key. grit asks first: tracked files go back to their last version and untracked files are deleted, and this cannot be undone.
-- Commit or amend. Your git hooks and commit signing run just as they do in a terminal.
-
-**Working with remotes**
-
-- **Fetch**, **Pull**, **Rebase** (pull with rebase) and **Push** buttons sit in the repo header. Each shows how many commits there are to pull or push.
-- Push sets the upstream branch the first time you push.
-- Other buttons open the repo's folder in Explorer or Finder, open the remote's web page, and show the terminal.
-
-**Built-in terminal**
-
-- Opens your own shell in the repo's folder, under the repo view.
-- Each repo keeps its own shell while grit is running.
-
-grit reads the repo again when you switch back to its window, so changes you made elsewhere show up.
-
-**Look and size**
-
-- grit follows the system's light or dark mode. The palette button above the repo list picks a theme for good: the default light or dark one, or Nord, Dracula, Gruvbox, Solarized, One, Tokyo Night or Catppuccin. **Follow the system** goes back to switching between the light and dark themes you picked last.
-- Ctrl and plus or minus (⌘ on macOS) make everything bigger or smaller; Ctrl+0 goes back to normal. grit remembers the size.
-- Drag the lines between panels to resize them. grit remembers the sizes, for every repo.
+![The theme list open over grit in Tokyo Night](docs/images/themes.png)
 
 ## Keyboard shortcuts
 
+On macOS, use ⌘ for Ctrl.
+
 | Keys | What it does |
 | --- | --- |
-| Up, Down, Page Up, Page Down, Home, End | Move through the list you clicked last: repos, refs, commits, a commit's files, or local changes. Page Up and Page Down move one screen, and the selection stops at the first and last row. In a diff, they scroll. |
-| Ctrl-click, Shift-click, Ctrl+A | Pick several changed files |
+| Ctrl+1, Ctrl+2 | Local changes or Commits tab |
+| Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Space or Enter | Stage or unstage the picked files |
-| Delete | Discard the picked files' changes (asks first) |
-| Ctrl+Enter (⌘Enter on macOS) | Commit |
-| Ctrl and + or − (⌘ on macOS), Ctrl+0 | Bigger, smaller or normal size |
+| Delete | Discard the picked files, or remove the picked repo, branch, tag or remote (asks first) |
+| Ctrl+Enter | Commit |
+| Ctrl and + / − / 0 | Bigger, smaller, normal size |
 | Ctrl+` | Show or hide the terminal |
-| Ctrl+Shift+V or Shift+Insert (⌘V on macOS) | Paste in the terminal |
 
 ## Updates
 
-When grit starts, it checks for a newer release. If there is one, an **Update** button appears in the status bar at the bottom. Click it to download the update, then **Restart to update** to install it. Downloads are checked against the release's checksums before they are installed.
+grit checks for a new release when it starts and shows an **Update** button when there is one. Or run `grit --update`.
 
-You can also update from the command line:
+## Data
 
-```powershell
-grit --update
-```
-
-## Where grit keeps its data
-
-grit remembers your repo list in `library.json`, and your theme, size and panel sizes in `settings.json`, both in one folder:
-
-- **Windows:** `%APPDATA%\grit\`
-- **macOS:** `~/Library/Application Support/grit/`
-
-grit changes a repo only when you ask it to: staging, discarding, committing, checking out, merging, tagging, making, renaming or deleting branches, adding, updating or removing submodules, fetching, pulling and pushing, or commands you run in its terminal.
+Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. grit changes a repo only when you ask it to.
 
 ## Not there yet
 
-These are planned but not done:
+Side-by-side diffs, staging single hunks or lines, applying stashes, and signed builds.
 
-- **Diffs:** side-by-side view, and diffs against other parents of a merge.
-- **Staging:** single hunks or lines.
-- **Stashes:** applying or dropping them.
-- **Terminal:** selecting text with the mouse.
-- **Refresh:** picking up changes made on disk while grit stays in front.
-- **Signed builds.**
+The theme colours are copied from each theme's VS Code theme file; thanks to their authors.
 
 ## Building from source
 

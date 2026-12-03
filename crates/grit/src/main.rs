@@ -17,6 +17,7 @@ mod prefs;
 mod refs_panel;
 mod repo_view;
 mod terminal_view;
+mod theme_picker;
 mod updater;
 mod zoom;
 

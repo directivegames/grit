@@ -57,6 +57,17 @@ pub enum RefsEvent {
     /// Copy the URL in `.gitmodules` to the config; `None` does them all.
     SyncSubmodule(Option<String>),
     RemoveSubmodule(String),
+    /// Add a remote; `name` is the name to offer, `origin` when there is none.
+    AddRemote {
+        name: String,
+    },
+    FetchRemote(String),
+    /// Rename a remote or change its URL.
+    EditRemote {
+        name: String,
+        url: String,
+    },
+    RemoveRemote(String),
 }
 
 #[derive(Clone)]
@@ -69,6 +80,8 @@ enum Node {
         name: String,
     },
     Remote {
+        name: String,
+        url: Option<String>,
         github: bool,
     },
     RemoteBranch {
@@ -294,6 +307,8 @@ impl RefsPanel {
             nodes.insert(
                 id.clone(),
                 Node::Remote {
+                    name: remote.name.clone(),
+                    url: remote.url.clone(),
                     github: remote.is_github(),
                 },
             );
@@ -526,7 +541,7 @@ fn checkout_event(node: &Node) -> Option<CheckoutRequest> {
 impl Render for RefsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let filter = div().flex_none().p_2().child(
+        let filter = crate::nav::filter_keys(div().flex_none().p_2(), &self.tree).child(
             Input::new(&self.filter).small().cleanable(true).prefix(
                 Icon::empty()
                     .path("icons/search.svg")
@@ -573,12 +588,12 @@ impl Render for RefsPanel {
                     Some(Node::Section) => (None, true),
                     Some(Node::Folder) => (icon("icons/folder.svg", theme.muted_foreground), false),
                     Some(Node::Branch { head: true, .. }) => {
-                        (icon("icons/check.svg", theme.foreground), true)
+                        (icon("icons/check.svg", theme.blue), true)
                     }
                     Some(Node::Branch { .. }) | Some(Node::RemoteBranch { .. }) => {
                         (icon("icons/git-branch.svg", theme.muted_foreground), false)
                     }
-                    Some(Node::Remote { github: true }) => {
+                    Some(Node::Remote { github: true, .. }) => {
                         (icon("icons/github.svg", theme.foreground), false)
                     }
                     Some(Node::Remote { .. }) => {
@@ -595,6 +610,9 @@ impl Render for RefsPanel {
                     }
                     None => (None, false),
                 };
+                // The checked-out branch is in the accent colour, as in the
+                // header's branch badge and the HEAD label in the history.
+                let is_head = matches!(node, Some(Node::Branch { head: true, .. }));
                 let indent = upx(6. + 14. * entry.depth() as f32);
                 // Double-click checks out a branch, or opens a submodule. The
                 // tree selects on the same click, which shows a branch's
@@ -630,6 +648,7 @@ impl Render for RefsPanel {
                                     .min_w_0()
                                     .truncate()
                                     .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                    .when(is_head, |el| el.text_color(theme.blue))
                                     .child(item.label.clone()),
                             ),
                     )
@@ -660,6 +679,33 @@ impl Render for RefsPanel {
                         "New branch…".into(),
                         with("HEAD", RefsEvent::NewBranch),
                     )),
+                    Node::Section if id.as_ref() == REMOTES => {
+                        let has_origin = menu_nodes.contains_key("remote:origin");
+                        let name = if has_origin { "" } else { "origin" }.to_string();
+                        menu.item(item(
+                            "Add remote…".into(),
+                            Rc::new(move || RefsEvent::AddRemote { name: name.clone() }),
+                        ))
+                    }
+                    Node::Remote { name, url, .. } => {
+                        let (n, u) = (name.clone(), url.clone().unwrap_or_default());
+                        menu.item(item(
+                            format!("Fetch {name}"),
+                            with(name, RefsEvent::FetchRemote),
+                        ))
+                        .separator()
+                        .item(item(
+                            format!("Edit {name}…"),
+                            Rc::new(move || RefsEvent::EditRemote {
+                                name: n.clone(),
+                                url: u.clone(),
+                            }),
+                        ))
+                        .item(item(
+                            format!("Remove {name}…"),
+                            with(name, RefsEvent::RemoveRemote),
+                        ))
+                    }
                     Node::Section if id.as_ref() == SUBMODULES => menu
                         .item(item(
                             "Add submodule…".into(),
@@ -795,12 +841,48 @@ impl Render for RefsPanel {
             })
             .into_any_element()
         };
-        v_flex()
-            .size_full()
-            .bg(theme.sidebar)
-            .child(filter)
-            .child(crate::nav::tree_keys(div().flex_1().min_h_0(), &self.tree).child(body))
+        v_flex().size_full().bg(theme.sidebar).child(filter).child(
+            crate::nav::tree_keys(
+                div().flex_1().min_h_0(),
+                &self.tree,
+                Some(self.filter.focus_handle(cx)),
+            )
+            // Delete (Cmd+Backspace on macOS) asks to delete or remove the
+            // selected ref, as its menu does.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let keys = &event.keystroke;
+                if keys.key != "delete" && !(keys.key == "backspace" && keys.modifiers.platform) {
+                    return;
+                }
+                let id = this.tree.read(cx).selected_item().map(|i| i.id.clone());
+                if let Some(event) = id.and_then(|id| this.nodes.get(&id)).and_then(delete_event) {
+                    cx.stop_propagation();
+                    cx.emit(event);
+                }
+            }))
+            .child(body),
+        )
     }
+}
+
+/// What Delete asks for on a row: the menu's delete or remove item.
+fn delete_event(node: &Node) -> Option<RefsEvent> {
+    Some(match node {
+        Node::Branch {
+            head: false, name, ..
+        } => RefsEvent::DeleteBranch(name.clone()),
+        Node::RemoteBranch { remote, name, .. } => RefsEvent::DeleteRemoteBranch {
+            remote: remote.clone(),
+            name: name.clone(),
+        },
+        Node::Remote { name, .. } => RefsEvent::RemoveRemote(name.clone()),
+        Node::Tag { name, .. } => RefsEvent::DeleteTag {
+            name: name.clone(),
+            on_remote: false,
+        },
+        Node::Submodule { path } => RefsEvent::RemoveSubmodule(path.clone()),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

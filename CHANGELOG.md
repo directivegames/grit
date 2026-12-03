@@ -3,6 +3,20 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.4.0 (2026-12-03)
+
+- Local changes and Commits are now two tabs beside the refs. Switch with Ctrl+1 and Ctrl+2 (⌘1, ⌘2). A repo with local changes opens on Local changes.
+- Themes: 20 of them, with colours copied from the most popular VS Code themes (GitHub, One Dark Pro, Dracula, Monokai, Ayu, Night Owl, Tokyo Night, Catppuccin, Nord, Gruvbox, Solarized), plus grit's own Neon. The theme list shows each theme as you move through it. Follow the system is gone from the list.
+- Remotes: right-click **Remotes** to add one, or a remote to fetch, edit or remove it.
+- Remove any repo or folder from the repo list, including ones inside an added folder, with the menu or the Delete key. Nothing on disk is deleted.
+- Delete in the refs tree asks to delete or remove the picked branch, tag, remote or submodule.
+- Push asks first, and says what it sends where.
+- Questions start on the OK button. Left and Right move between the buttons.
+- The commit graph column fits the graph on screen. Drag its edge to set a width; double-click to fit again.
+- Down or Enter in a filter box goes to the list under it, and Up on the top row goes back.
+- The current branch in the refs tree is in the accent colour, and submodule icons are purple.
+- A shorter README with screenshots.
+
 ## 0.3.0 (2026-12-03)
 
 - More themes: Nord, Dracula, Gruvbox, Solarized, One, Tokyo Night and Catppuccin, in light and dark versions. Pick one with the palette button above the repo list. grit remembers the light and the dark theme you picked, and **Follow the system** switches between them.

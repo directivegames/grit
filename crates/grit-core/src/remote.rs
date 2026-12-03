@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 
 use crate::status::git;
 
@@ -136,11 +136,97 @@ pub fn default_remote(repo: &Path) -> Option<String> {
     }
 }
 
+/// Refuses a remote name or URL that git would read as an option.
+fn check_arg(what: &str, value: &str) -> Result<()> {
+    if value.is_empty() {
+        bail!("the remote needs a {what}");
+    }
+    if value.starts_with('-') {
+        bail!("a remote {what} cannot start with -: {value}");
+    }
+    Ok(())
+}
+
+/// `git fetch <name>`: one remote's branches and tags.
+pub fn fetch_remote(repo: &Path, name: &str) -> Result<()> {
+    check_arg("name", name)?;
+    git(repo, &["fetch", name], None).map(drop)
+}
+
+/// `git remote add`, then fetches the new remote so its branches show.
+pub fn add_remote(repo: &Path, name: &str, url: &str) -> Result<()> {
+    check_arg("name", name)?;
+    check_arg("URL", url)?;
+    git(repo, &["remote", "add", name, url], None)?;
+    fetch_remote(repo, name).with_context(|| format!("added {name}, but fetching it failed"))
+}
+
+/// Renames remote `old` to `new` and points it at `url`; either may be
+/// unchanged. Git moves the remote's branches and upstream settings along.
+pub fn edit_remote(repo: &Path, old: &str, new: &str, url: &str) -> Result<()> {
+    check_arg("name", new)?;
+    check_arg("URL", url)?;
+    if new != old {
+        git(repo, &["remote", "rename", old, new], None)?;
+    }
+    let current = git(repo, &["remote", "get-url", new], None)?;
+    if String::from_utf8_lossy(&current).trim() != url {
+        git(repo, &["remote", "set-url", new, url], None)?;
+    }
+    Ok(())
+}
+
+/// `git remote remove`: forgets the remote, its remote branches and the
+/// upstream settings that pointed at it. Nothing on the server changes.
+pub fn remove_remote(repo: &Path, name: &str) -> Result<()> {
+    check_arg("name", name)?;
+    git(repo, &["remote", "remove", name], None).map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
+
+    fn url_of(repo: &Path, name: &str) -> Option<String> {
+        git(repo, &["remote", "get-url", name], None)
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+    }
+
+    #[test]
+    fn add_edit_and_remove_a_remote() {
+        let root = temp("manage");
+        let server = root.join("server.git");
+        let other = root.join("other.git");
+        let a = root.join("a");
+        sh(&root, &["init", "-q", "--bare", server.to_str().unwrap()]);
+        sh(&root, &["init", "-q", "--bare", other.to_str().unwrap()]);
+        sh(&root, &["init", "-q", a.to_str().unwrap()]);
+        let (server, other) = (server.to_str().unwrap(), other.to_str().unwrap());
+
+        add_remote(&a, "origin", server).unwrap();
+        assert_eq!(url_of(&a, "origin").as_deref(), Some(server));
+        assert!(
+            add_remote(&a, "origin", server).is_err(),
+            "names are unique"
+        );
+        assert!(add_remote(&a, "-x", server).is_err());
+        assert!(add_remote(&a, "up", "--upload-pack=evil").is_err());
+
+        edit_remote(&a, "origin", "origin", other).unwrap();
+        assert_eq!(url_of(&a, "origin").as_deref(), Some(other));
+        edit_remote(&a, "origin", "upstream", other).unwrap();
+        assert_eq!(url_of(&a, "origin"), None);
+        assert_eq!(url_of(&a, "upstream").as_deref(), Some(other));
+        fetch_remote(&a, "upstream").unwrap();
+
+        remove_remote(&a, "upstream").unwrap();
+        assert_eq!(url_of(&a, "upstream"), None);
+        assert!(Path::new(other).is_dir(), "the server repo is not touched");
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn web_urls_from_clone_urls() {

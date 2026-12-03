@@ -132,6 +132,11 @@ impl ChangesPanel {
     }
 
     /// Number of changed files, each counted once even when both staged and unstaged.
+    /// The file lists' focus: what has the keys when the tab shows.
+    pub fn list_focus(&self) -> FocusHandle {
+        self.list_focus.clone()
+    }
+
     pub fn change_count(&self) -> usize {
         let Some(status) = &self.status else { return 0 };
         let mut paths: Vec<&str> = status
@@ -810,21 +815,9 @@ impl Render for ChangesPanel {
                 .child("Reading status…")
                 .into_any_element();
         }
-        let count = self.change_count();
         v_flex()
             .size_full()
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1p5()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(format!("Local changes ({count})")),
-            )
             .child(
                 v_flex()
                     .flex_1()

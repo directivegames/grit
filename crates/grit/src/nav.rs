@@ -3,6 +3,7 @@
 //! the local changes and the diff.
 
 use gpui_kit::base::actions::{SelectDown, SelectUp};
+use gpui_kit::component::input::{Enter, MoveDown};
 use gpui_kit::component::tree::TreeState;
 use gpui_kit::*;
 
@@ -42,12 +43,19 @@ pub fn page(scroll: &UniformListScrollHandle, len: usize) -> usize {
 
 /// Gives a tree the list keys: Up and Down stop at the ends instead of
 /// wrapping around, and Page Up, Page Down, Home and End work as they do in
-/// every other list.
-pub fn tree_keys(el: Div, tree: &Entity<TreeState>) -> Div {
+/// every other list. `filter` is the box above the tree: Up on the top row
+/// goes back to it.
+pub fn tree_keys(el: Div, tree: &Entity<TreeState>, filter: Option<FocusHandle>) -> Div {
     let (up, down, keys) = (tree.downgrade(), tree.downgrade(), tree.downgrade());
-    el.capture_action(move |_: &SelectUp, _, cx| {
+    el.capture_action(move |_: &SelectUp, window, cx| {
         cx.stop_propagation();
-        move_tree(&up, "up", cx);
+        let at_top = up
+            .upgrade()
+            .is_none_or(|tree| tree.read(cx).selected_index().unwrap_or(0) == 0);
+        match &filter {
+            Some(filter) if at_top => window.focus(filter, cx),
+            _ => move_tree(&up, "up", cx),
+        }
     })
     .capture_action(move |_: &SelectDown, _, cx| {
         cx.stop_propagation();
@@ -60,6 +68,34 @@ pub fn tree_keys(el: Div, tree: &Entity<TreeState>) -> Div {
             move_tree(&keys, key, cx);
         }
     })
+}
+
+/// Lets Down and Enter in a filter box go to the tree under it, so the keys
+/// reach what the filter found. With nothing picked yet, the first row is.
+pub fn filter_keys(el: Div, tree: &Entity<TreeState>) -> Div {
+    let (down, enter) = (tree.downgrade(), tree.downgrade());
+    el.capture_action(move |_: &MoveDown, window, cx| {
+        cx.stop_propagation();
+        enter_tree(&down, window, cx);
+    })
+    .capture_action(move |_: &Enter, window, cx| {
+        cx.stop_propagation();
+        enter_tree(&enter, window, cx);
+    })
+}
+
+fn enter_tree(tree: &WeakEntity<TreeState>, window: &mut Window, cx: &mut App) {
+    let Some(tree) = tree.upgrade() else {
+        return;
+    };
+    tree.update(cx, |tree, cx| {
+        if tree.selected_index().is_none() && tree.entry(0).is_some() {
+            tree.set_selected_index(Some(0), cx);
+            tree.scroll_to_item(0, ScrollStrategy::Nearest);
+        }
+    });
+    let handle = tree.read(cx).focus_handle(cx);
+    window.focus(&handle, cx);
 }
 
 fn move_tree(tree: &WeakEntity<TreeState>, key: &str, cx: &mut App) {

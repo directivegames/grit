@@ -258,7 +258,11 @@ impl Render for CommitPanel {
                                                 .text_color(theme.muted_foreground)
                                                 .border_b_1()
                                                 .border_color(theme.border)
-                                                .child(format!("{file_count} files changed")),
+                                                .child(if file_count == 1 {
+                                                    "1 file changed".to_string()
+                                                } else {
+                                                    format!("{file_count} files changed")
+                                                }),
                                         )
                                         .child(div().flex_1().min_h_0().child(files)),
                                 ),

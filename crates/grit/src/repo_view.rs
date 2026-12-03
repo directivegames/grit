@@ -1,6 +1,6 @@
-//! The right pane: one repo or worktree. Its refs on the left, the history
-//! in the middle with a commit's or a local file's diff under it, and the
-//! local changes on the right, all on screen at once.
+//! The right pane: one repo or worktree. Its refs on the left, and beside
+//! them two tabs: the local changes with a file's diff, and the history with
+//! a commit's details under it.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
@@ -17,6 +18,7 @@ use gpui_kit::*;
 
 use crate::nav;
 use crate::prefs;
+use crate::zoom;
 use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::repo::{self, CommitRow, RefKind};
@@ -27,7 +29,7 @@ use crate::commit_panel::CommitPanel;
 use crate::confirm::{Question, confirm};
 use crate::diff_view::selection_color;
 use crate::form::{Form, open_form};
-use crate::graph_view::{graph_cell, graph_width};
+use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
 use crate::terminal_view::{TerminalEvent, TerminalView};
 
@@ -51,11 +53,11 @@ impl RemoteOp {
     }
 }
 
-/// What the pane under the commit list shows: the last thing clicked.
+/// The tab beside the refs: the local changes, or the history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pane {
-    Commit,
+pub enum Page {
     Local,
+    Commits,
 }
 
 /// Rows per chunk sent from the history thread. The first chunk is on screen
@@ -64,6 +66,18 @@ const CHUNK: usize = 500;
 /// Stop walking after this many commits.
 const MAX_COMMITS: usize = 200_000;
 const ROW_HEIGHT: f32 = 26.;
+/// The graph column's dragged width in the saved panel sizes.
+const GRAPH_KEY: &str = "graph";
+
+/// What is dragged when the graph column is resized.
+#[derive(Clone)]
+struct GraphDrag;
+
+impl Render for GraphDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 /// What a repo view asks of the window.
 pub enum RepoViewEvent {
@@ -82,15 +96,21 @@ pub struct RepoView {
     parent: Option<(PathBuf, SharedString)>,
     branch: Option<SharedString>,
     commits: Vec<CommitRow>,
-    /// The widest graph row loaded so far, in lanes.
-    graph_lanes: u16,
+    /// The widest graph among the rows on screen, in lanes: the graph
+    /// column's width until the user drags it.
+    view_lanes: u16,
+    /// The graph column's width while it is dragged, before it is saved.
+    dragged_graph: Option<Pixels>,
     loading: bool,
     error: Option<SharedString>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     panel: Entity<CommitPanel>,
-    pane: Pane,
+    page: Page,
+    /// The tab was picked, by the user or by the first status read: the
+    /// status no longer chooses it.
+    page_settled: bool,
     /// Made on first draw, because their text boxes need the window.
     changes: Option<Entity<ChangesPanel>>,
     refs: Option<Entity<RefsPanel>>,
@@ -130,12 +150,14 @@ impl RepoView {
             parent: None,
             branch: branch.map(Into::into),
             commits: Vec::new(),
-            graph_lanes: 1,
+            view_lanes: 1,
+            dragged_graph: None,
             loading: true,
             error: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
-            pane: Pane::Commit,
+            page: Page::Commits,
+            page_settled: false,
             changes: None,
             refs: None,
             pending_jump: None,
@@ -182,7 +204,6 @@ impl RepoView {
     /// Loads the commit list again from the start, after HEAD moved.
     fn reload_history(&mut self, cx: &mut Context<Self>) {
         self.commits.clear();
-        self.graph_lanes = 1;
         self.selected = None;
         self.pending_jump = None;
         self.loading = true;
@@ -201,21 +222,25 @@ impl RepoView {
                 &changes,
                 |this, _, event: &ChangesEvent, cx| match event {
                     ChangesEvent::Committed => this.reload_history(cx),
-                    ChangesEvent::FileSelected => {
-                        this.pane = Pane::Local;
-                        cx.notify();
-                    }
+                    ChangesEvent::FileSelected => cx.notify(),
                 },
             ));
             // Redraw the branch, the counts and the local diff when the status
             // changes, and mark the submodules that have changes.
             self._subscriptions
                 .push(cx.observe(&changes, |this, changes, cx| {
-                    let submodules = changes
-                        .read(cx)
-                        .status()
-                        .map(|s| s.submodules.clone())
-                        .unwrap_or_default();
+                    let status = changes.read(cx).status();
+                    let submodules = status.map(|s| s.submodules.clone()).unwrap_or_default();
+                    // A repo opens on its local changes when it has some, and
+                    // on its history when it has none.
+                    if !this.page_settled && status.is_some() {
+                        this.page_settled = true;
+                        this.page = if changes.read(cx).change_count() > 0 {
+                            Page::Local
+                        } else {
+                            Page::Commits
+                        };
+                    }
                     if let Some(refs) = &this.refs {
                         refs.update(cx, |r, cx| r.set_changed_submodules(submodules, cx));
                     }
@@ -237,7 +262,8 @@ impl RepoView {
     /// Shows commit `id`: selects its row when it is in the list, else shows
     /// it in the pane alone (a stash is not on any branch).
     fn jump(&mut self, id: ObjectId, cx: &mut Context<Self>) {
-        self.pane = Pane::Commit;
+        self.page = Page::Commits;
+        self.page_settled = true;
         if let Some(ix) = self.commits.iter().position(|row| row.id == id) {
             self.pending_jump = None;
             self.select(ix, cx);
@@ -248,6 +274,51 @@ impl RepoView {
         self.pending_jump = self.loading.then_some(id);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
+    }
+
+    /// Asks before the Push button sends the checked-out branch, saying what
+    /// goes where.
+    fn ask_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let status = self
+            .changes
+            .as_ref()
+            .and_then(|c| c.read(cx).status().cloned());
+        let Some(branch) = status.as_ref().and_then(|s| s.branch.clone()) else {
+            // Detached HEAD: git says why it cannot push.
+            self.run_remote(RemoteOp::Push, cx);
+            return;
+        };
+        let (title, body) = match status.as_ref().and_then(|s| s.upstream.clone()) {
+            Some(upstream) => {
+                let ahead = status.as_ref().map_or(0, |s| s.ahead);
+                let body = match ahead {
+                    0 => format!("{upstream} already has every commit on {branch}."),
+                    1 => format!("Sends 1 commit on {branch} to {upstream}."),
+                    n => format!("Sends {n} commits on {branch} to {upstream}."),
+                };
+                (format!("Push {branch} to {upstream}?"), body)
+            }
+            None => (
+                format!("Push {branch}?"),
+                format!(
+                    "{branch} has no upstream yet. Sends it to the repo's remote under the same name, and tracks it there from now on."
+                ),
+            ),
+        };
+        let view = cx.entity().downgrade();
+        confirm(
+            Question {
+                title: title.into(),
+                body: body.into(),
+                ok: "Push".into(),
+                danger: false,
+            },
+            window,
+            cx,
+            move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.run_remote(RemoteOp::Push, cx));
+            },
+        );
     }
 
     /// Runs a fetch, pull or push in the background.
@@ -359,10 +430,28 @@ impl RepoView {
             RefsEvent::DeleteBranch(name) => self.ask_delete_branch(name.clone(), window, cx),
             RefsEvent::PushBranch { remote, name } => {
                 let (remote, name) = (remote.clone(), name.clone());
-                let done = format!("Pushed {name} to {remote}");
-                self.run_git(Some(RemoteOp::Push), done.into(), cx, move |path| {
-                    branch::push_branch(path, &remote, &name)
-                });
+                confirm(
+                    Question {
+                        title: format!("Push {name} to {remote}?").into(),
+                        body: format!(
+                            "Sends {name} to {remote}/{name}, making that branch if it is new, and tracks it from now on."
+                        )
+                        .into(),
+                        ok: "Push".into(),
+                        danger: false,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let (remote, name) = (remote.clone(), name.clone());
+                        let done = format!("Pushed {name} to {remote}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(Some(RemoteOp::Push), done.into(), cx, move |path| {
+                                branch::push_branch(path, &remote, &name)
+                            })
+                        });
+                    },
+                );
             }
             RefsEvent::DeleteRemoteBranch { remote, name } => {
                 let (remote, name) = (remote.clone(), name.clone());
@@ -427,6 +516,103 @@ impl RepoView {
                     });
                     true
                 });
+            }
+            RefsEvent::AddRemote { name } => {
+                let form = Form {
+                    title: "Add remote".into(),
+                    note: Some("Adds the remote and fetches its branches.".into()),
+                    fields: vec![
+                        ("Name, such as origin or upstream".into(), name.clone()),
+                        (
+                            "URL, such as https://github.com/owner/repo.git".into(),
+                            String::new(),
+                        ),
+                    ],
+                    check: None,
+                    ok: "Add".into(),
+                };
+                open_form(form, window, cx, move |values, _, cx| {
+                    let [name, url] = <[String; 2]>::try_from(values).unwrap_or_default();
+                    if name.is_empty() || url.is_empty() {
+                        return false;
+                    }
+                    let done = format!("Added {name} and fetched it");
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_git(Some(RemoteOp::Fetch), done.into(), cx, move |path| {
+                            remote::add_remote(path, &name, &url)
+                        })
+                    });
+                    true
+                });
+            }
+            RefsEvent::FetchRemote(name) => {
+                let name = name.clone();
+                let done = format!("Fetched {name}");
+                self.run_git(Some(RemoteOp::Fetch), done.into(), cx, move |path| {
+                    remote::fetch_remote(path, &name)
+                });
+            }
+            RefsEvent::EditRemote { name, url } => {
+                let (old, old_url) = (name.clone(), url.clone());
+                let form = Form {
+                    title: format!("Edit {old}").into(),
+                    note: Some(
+                        "Renaming a remote renames its branches and the upstreams that use it."
+                            .into(),
+                    ),
+                    fields: vec![
+                        ("Name".into(), old.clone()),
+                        ("URL".into(), old_url.clone()),
+                    ],
+                    check: None,
+                    ok: "Save".into(),
+                };
+                open_form(form, window, cx, move |values, _, cx| {
+                    let [new, url] = <[String; 2]>::try_from(values).unwrap_or_default();
+                    if new.is_empty() || url.is_empty() {
+                        return false;
+                    }
+                    if new == old && url == old_url {
+                        return true;
+                    }
+                    let old = old.clone();
+                    let done = if new == old {
+                        format!("Changed the URL of {new}")
+                    } else {
+                        format!("Renamed {old} to {new}")
+                    };
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_git(None, done.into(), cx, move |path| {
+                            remote::edit_remote(path, &old, &new, &url)
+                        })
+                    });
+                    true
+                });
+            }
+            RefsEvent::RemoveRemote(name) => {
+                let name = name.clone();
+                confirm(
+                    Question {
+                        title: format!("Remove remote {name}?").into(),
+                        body: format!(
+                            "Forgets {name} in this repo: its URL, its remote branches here, and the upstreams of local branches that track it. Nothing on the server changes, and you can add it again."
+                        )
+                        .into(),
+                        ok: "Remove".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let name = name.clone();
+                        let done = format!("Removed remote {name}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(None, done.into(), cx, move |path| {
+                                remote::remove_remote(path, &name)
+                            })
+                        });
+                    },
+                );
             }
             RefsEvent::UpdateSubmodule(name) => {
                 let name = name.clone();
@@ -542,9 +728,30 @@ impl RepoView {
             }
             RefsEvent::PushTag(name) => {
                 let name = name.clone();
-                self.run_git(None, format!("Pushed tag {name}").into(), cx, move |path| {
-                    branch::push_tag(path, &name)
-                });
+                confirm(
+                    Question {
+                        title: format!("Push tag {name}?").into(),
+                        body: format!(
+                            "Sends the tag {name} to the remote, for everyone who fetches from it."
+                        )
+                        .into(),
+                        ok: "Push".into(),
+                        danger: false,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let name = name.clone();
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(
+                                None,
+                                format!("Pushed tag {name}").into(),
+                                cx,
+                                move |path| branch::push_tag(path, &name),
+                            )
+                        });
+                    },
+                );
             }
             RefsEvent::DeleteTag { name, on_remote } => {
                 let on_remote = *on_remote;
@@ -767,7 +974,13 @@ impl RepoView {
                 .children(badge(count))
                 .loading(self.remote_op == Some(op))
                 .disabled(busy)
-                .on_click(cx.listener(move |this, _, _, cx| this.run_remote(op, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if op == RemoteOp::Push {
+                        this.ask_push(window, cx);
+                    } else {
+                        this.run_remote(op, cx);
+                    }
+                }))
         };
         let folder_tip = if cfg!(target_os = "macos") {
             "Show in Finder"
@@ -887,8 +1100,6 @@ impl RepoView {
                 let alive = this.update(cx, |this, cx| {
                     match message {
                         Ok(rows) => {
-                            let widest = rows.iter().map(|r| r.graph.width).max().unwrap_or(1);
-                            this.graph_lanes = this.graph_lanes.max(widest);
                             let start = this.commits.len();
                             let head = rows.iter().position(|r| r.head);
                             this.commits.extend(rows);
@@ -941,10 +1152,55 @@ impl RepoView {
             return;
         };
         self.selected = Some(ix);
-        self.pane = Pane::Commit;
+        self.page = Page::Commits;
         self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
+    }
+
+    /// The tab to show before the status is read: a guess from the window's
+    /// own check for changes. The first status read settles it.
+    pub fn start_on(&mut self, page: Page) {
+        self.page = page;
+    }
+
+    /// Shows the local changes or the history, and gives its list the keys.
+    pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.page_settled = true;
+        match page {
+            Page::Commits => window.focus(&self.focus, cx),
+            Page::Local => {
+                if let Some(changes) = &self.changes {
+                    let handle = changes.read(cx).list_focus();
+                    window.focus(&handle, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The tab bar over the two pages, with the number of changed files.
+    fn render_tabs(&self, cx: &mut Context<Self>) -> TabBar {
+        let count = self
+            .changes
+            .as_ref()
+            .map_or(0, |c| c.read(cx).change_count());
+        let selected = match self.page {
+            Page::Local => 0,
+            Page::Commits => 1,
+        };
+        let view = cx.entity().downgrade();
+        TabBar::new("repo-tabs")
+            .underline()
+            .small()
+            .selected_index(selected)
+            .child(Tab::new().label(format!("Local changes ({count})")))
+            .child(Tab::new().label("Commits"))
+            .on_click(move |ix, window, cx| {
+                let page = if *ix == 0 { Page::Local } else { Page::Commits };
+                let _ = view.update(cx, |this, cx| this.show_page(page, window, cx));
+            })
     }
 
     /// Shows or hides the terminal under the columns. Showing it gives it the keys.
@@ -999,10 +1255,12 @@ impl RepoView {
             .map_or((0, 0), |s| (s.ahead, s.behind));
         let actions = self.render_actions(ahead as usize, behind as usize, cx);
         let theme = cx.theme();
+        let n = self.commits.len();
+        let commits = if n == 1 { "commit" } else { "commits" };
         let count = if self.loading {
-            format!("{} commits, loading…", self.commits.len())
+            format!("{n} {commits}, loading…")
         } else {
-            format!("{} commits", self.commits.len())
+            format!("{n} {commits}")
         };
         // The live branch from `git status`, once read; the sidebar's until then.
         let branch: Option<SharedString> = match &status {
@@ -1064,8 +1322,55 @@ impl RepoView {
             )
     }
 
+    /// The graph column's width: as dragged, else as wide as the graph on screen.
+    fn graph_column(&self, cx: &App) -> Pixels {
+        if let Some(width) = self.dragged_graph {
+            return width;
+        }
+        match prefs::get(cx).panels.get(GRAPH_KEY) {
+            Some(lanes_px) if lanes_px.is_finite() && *lanes_px > 0. => {
+                let (min, max) = graph_width_range();
+                upx(*lanes_px).clamp(min, max)
+            }
+            _ => graph_width(self.view_lanes),
+        }
+    }
+
+    /// Saves the dragged graph width, so every repo and the next start use it.
+    fn save_graph_width(&mut self, cx: &mut Context<Self>) {
+        if let Some(width) = self.dragged_graph.take() {
+            let unscaled = f32::from(width) / zoom::scale();
+            let _ = prefs::update(cx, |s| {
+                s.panels.insert(GRAPH_KEY.into(), unscaled);
+            });
+            cx.notify();
+        }
+    }
+
     fn render_columns(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
+        let graph = self.graph_column(cx);
+        // The handle on the graph column's right edge: drag it to set the
+        // width, double-click it to fit the graph on screen again.
+        let handle = div()
+            .id("graph-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(upx(-8.))
+            .w(upx(8.))
+            .cursor_col_resize()
+            .hover(|style| style.bg(theme.border))
+            .on_drag(GraphDrag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.dragged_graph = None;
+                    let _ = prefs::update(cx, |s| {
+                        s.panels.remove(GRAPH_KEY);
+                    });
+                    cx.notify();
+                }
+            }));
         h_flex()
             .flex_none()
             .h(upx(24.))
@@ -1075,7 +1380,25 @@ impl RepoView {
             .text_color(theme.muted_foreground)
             .border_b_1()
             .border_color(theme.border)
-            .child(div().flex_none().w(graph_width(self.graph_lanes)))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<GraphDrag>, window, cx| {
+                    // The column starts after the header's padding.
+                    let left = event.bounds.left() + window.rem_size();
+                    let (min, max) = graph_width_range();
+                    this.dragged_graph = Some((event.event.position.x - left).clamp(min, max));
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .w(graph)
+                    .border_r_1()
+                    .border_color(theme.border)
+                    .child(handle),
+            )
             .child(div().flex_1().child("Description"))
             .child(div().flex_none().w(upx(110.)).child("Author"))
             .child(div().flex_none().w(upx(72.)).child("Commit"))
@@ -1090,7 +1413,18 @@ impl RepoView {
     ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let selection = selection_color(self.focus.is_focused(window), &theme);
-        let lanes = self.graph_lanes;
+        // Fit the graph to the rows on screen; the header follows next frame.
+        let lanes = range
+            .clone()
+            .filter_map(|ix| self.commits.get(ix))
+            .map(|row| row.graph.width)
+            .max()
+            .unwrap_or(1);
+        if lanes != self.view_lanes {
+            self.view_lanes = lanes;
+            cx.notify();
+        }
+        let graph = self.graph_column(cx);
         let view = cx.entity().downgrade();
         range
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
@@ -1143,7 +1477,7 @@ impl RepoView {
                             )
                         }
                     })
-                    .child(graph_cell(&row.graph, lanes, ring_fill))
+                    .child(graph_cell(&row.graph, graph, ring_fill))
                     .child(
                         h_flex()
                             .flex_1()
@@ -1317,42 +1651,58 @@ impl Render for RepoView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_columns(cx))
             .child(div().flex_1().min_h_0().child(body));
-        let pane = match self.pane {
-            Pane::Commit => self.panel.clone().into_any_element(),
-            Pane::Local => self.render_local_pane(cx),
+        let page = match self.page {
+            Page::Commits => v_resizable("repo-split")
+                .on_resize(prefs::remember(&[("history", 0)]))
+                .child(
+                    resizable_panel()
+                        .size(prefs::panel_size("history", 380., cx))
+                        .size_range(px(120.)..px(2000.))
+                        .child(list),
+                )
+                .child(resizable_panel().child(self.panel.clone()))
+                .into_any_element(),
+            Page::Local => {
+                let changes = self
+                    .changes
+                    .clone()
+                    .map_or_else(|| div().into_any_element(), |c| c.into_any_element());
+                h_resizable("local-split")
+                    .on_resize(prefs::remember(&[("changes", 0)]))
+                    .child(
+                        resizable_panel()
+                            .size(prefs::panel_size("changes", 300., cx))
+                            .size_range(px(240.)..px(800.))
+                            .child(changes),
+                    )
+                    .child(resizable_panel().child(self.render_local_pane(cx)))
+                    .into_any_element()
+            }
         };
-        let middle = v_resizable("repo-split")
-            .on_resize(prefs::remember(&[("history", 0)]))
+        let tabs = v_flex()
+            .size_full()
             .child(
-                resizable_panel()
-                    .size(prefs::panel_size("history", 380., cx))
-                    .size_range(px(120.)..px(2000.))
-                    .child(list),
+                div()
+                    .flex_none()
+                    .px_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(self.render_tabs(cx)),
             )
-            .child(resizable_panel().child(pane));
+            .child(div().flex_1().min_h_0().child(page));
         let refs = self
             .refs
             .clone()
             .map_or_else(|| div().into_any_element(), |r| r.into_any_element());
-        let changes = self
-            .changes
-            .clone()
-            .map_or_else(|| div().into_any_element(), |c| c.into_any_element());
         let columns = h_resizable("repo-columns")
-            .on_resize(prefs::remember(&[("refs", 0), ("changes", 2)]))
+            .on_resize(prefs::remember(&[("refs", 0)]))
             .child(
                 resizable_panel()
                     .size(prefs::panel_size("refs", 220., cx))
                     .size_range(px(160.)..px(600.))
                     .child(refs),
             )
-            .child(resizable_panel().child(middle))
-            .child(
-                resizable_panel()
-                    .size(prefs::panel_size("changes", 300., cx))
-                    .size_range(px(240.)..px(800.))
-                    .child(changes),
-            );
+            .child(resizable_panel().child(tabs));
         let body = match self.terminal.clone().filter(|_| self.show_terminal) {
             Some(terminal) => v_resizable("repo-terminal")
                 .on_resize(prefs::remember(&[("terminal", 1)]))
@@ -1368,6 +1718,7 @@ impl Render for RepoView {
         };
         v_flex()
             .size_full()
+            .on_drop(cx.listener(|this, _: &GraphDrag, _, cx| this.save_graph_width(cx)))
             .child(self.render_header(cx))
             .children(self.render_notice(cx))
             .child(div().flex_1().min_h_0().child(body))

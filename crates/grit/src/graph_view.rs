@@ -23,10 +23,17 @@ pub fn graph_width(lanes: u16) -> Pixels {
     upx(LANE_WIDTH * lanes.clamp(1, MAX_LANES) as f32 + 4.)
 }
 
-/// One row's graph. `background` fills merge dots, so they read as rings.
-pub fn graph_cell(row: &GraphRow, lanes: u16, background: Hsla) -> impl IntoElement {
+/// The narrowest and widest the graph column can be dragged to.
+pub fn graph_width_range() -> (Pixels, Pixels) {
+    (graph_width(1), graph_width(MAX_LANES))
+}
+
+/// One row's graph in a column `width` wide; lanes past its edge are cut
+/// off. `background` fills merge dots, so they read as rings.
+pub fn graph_cell(row: &GraphRow, width: Pixels, background: Hsla) -> impl IntoElement {
+    let lanes = row.width;
     let row = row.clone();
-    canvas(
+    let graph = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             let x = |lane: u16| bounds.origin.x + upx(2. + LANE_WIDTH * (lane as f32 + 0.5));
@@ -79,5 +86,11 @@ pub fn graph_cell(row: &GraphRow, lanes: u16, background: Hsla) -> impl IntoElem
     )
     .flex_none()
     .w(graph_width(lanes))
-    .h_full()
+    .h_full();
+    div()
+        .flex_none()
+        .w(width)
+        .h_full()
+        .overflow_hidden()
+        .child(graph)
 }
