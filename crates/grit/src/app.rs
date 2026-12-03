@@ -38,6 +38,8 @@ use crate::zoom;
 enum Node {
     /// A folder added as a group, or a folder inside one.
     Folder { path: PathBuf },
+    /// A folder inside a work folder that submodules sit in.
+    ModuleFolder { path: PathBuf },
     /// A repo's main work folder, one of its linked worktrees, or a submodule.
     WorkFolder {
         path: PathBuf,
@@ -1002,25 +1004,59 @@ impl GritApp {
         let list = list
             .or_else(|| self.submodules.get(folder).map(Vec::as_slice))
             .unwrap_or_default();
-        list.iter()
-            .filter_map(|module| {
-                let keep = keep_all || self.matches(&module.name);
-                let inner = self.submodule_items(&module.path, Some(&module.children), keep, nodes);
-                if !keep && inner.is_empty() {
-                    return None;
+        self.submodule_entries(folder, submodule::by_folder(list), keep_all, nodes)
+    }
+
+    /// Rows for submodules of the work folder `folder` laid out in the
+    /// folders of their paths.
+    fn submodule_entries(
+        &self,
+        folder: &Path,
+        entries: Vec<submodule::Entry<'_>>,
+        keep_all: bool,
+        nodes: &mut HashMap<SharedString, Node>,
+    ) -> Vec<TreeItem> {
+        entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                submodule::Entry::Folder {
+                    path,
+                    label,
+                    entries,
+                } => {
+                    let keep = keep_all || self.matches(&label);
+                    let inner = self.submodule_entries(folder, entries, keep, nodes);
+                    // A folder only holds submodules, so with none left it goes.
+                    if inner.is_empty() {
+                        return None;
+                    }
+                    let path = path
+                        .split('/')
+                        .fold(folder.to_path_buf(), |p, part| p.join(part));
+                    let id: SharedString = format!("modules:{}", path.display()).into();
+                    nodes.insert(id.clone(), Node::ModuleFolder { path });
+                    Some(self.folder_item(id, label, inner))
                 }
-                let id = work_folder_id(&module.path);
-                nodes.insert(
-                    id.clone(),
-                    Node::WorkFolder {
-                        path: module.path.clone(),
-                        branch: None,
-                        kind: FolderKind::Submodule,
-                        missing: !module.initialized,
-                        parent: Some((folder.to_path_buf(), module.name.clone())),
-                    },
-                );
-                Some(self.folder_item(id, module.name.clone(), inner))
+                submodule::Entry::Module { label, module } => {
+                    let keep = keep_all || self.matches(&module.name);
+                    let inner =
+                        self.submodule_items(&module.path, Some(&module.children), keep, nodes);
+                    if !keep && inner.is_empty() {
+                        return None;
+                    }
+                    let id = work_folder_id(&module.path);
+                    nodes.insert(
+                        id.clone(),
+                        Node::WorkFolder {
+                            path: module.path.clone(),
+                            branch: None,
+                            kind: FolderKind::Submodule,
+                            missing: !module.initialized,
+                            parent: Some((folder.to_path_buf(), module.name.clone())),
+                        },
+                    );
+                    Some(self.folder_item(id, label, inner))
+                }
             })
             .collect()
     }
@@ -1225,7 +1261,9 @@ impl GritApp {
                 }));
             }
             let folder = match node {
-                Node::Folder { path } | Node::WorkFolder { path, .. } => path.clone(),
+                Node::Folder { path }
+                | Node::ModuleFolder { path }
+                | Node::WorkFolder { path, .. } => path.clone(),
             };
             if folder.is_dir() {
                 menu = menu.item(PopupMenuItem::new(REVEAL).on_click(move |_, _, cx| {
@@ -1449,7 +1487,7 @@ fn removable(node: &Node) -> Option<PathBuf> {
             kind: FolderKind::Main,
             ..
         } => Some(path.clone()),
-        Node::WorkFolder { .. } => None,
+        Node::WorkFolder { .. } | Node::ModuleFolder { .. } => None,
     }
 }
 
