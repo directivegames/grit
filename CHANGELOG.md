@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.7 (2026-12-03)
+
+- Local changes shows each file's whole path, such as `crates/grit/src/app.rs`. A path too long for the row loses its start, so the file name stays in view.
+- The repo list slides in and out more smoothly, and turning it back mid-slide no longer jumps.
+
 ## 0.6.6 (2026-12-03)
 
 - Space hides or shows the repo list when you are not typing. The list slides in and out. Showing it gives it the keys; hiding it gives them back to the panel you were in, or else to the open tab's list.
