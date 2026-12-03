@@ -130,7 +130,19 @@ pub struct GritApp {
 }
 
 /// How long the repo list takes to slide in or out.
-const SIDEBAR_SLIDE: Duration = Duration::from_millis(180);
+const SIDEBAR_SLIDE: Duration = Duration::from_millis(220);
+
+/// How far the slide has gone, from 0 to 1, at time `t` from 0 to 1: quick
+/// at first and slowing to a stop, without a big jump in the first frame
+/// when frames are slow.
+fn slide_ease(t: f32) -> f32 {
+    (t.clamp(0., 1.) * std::f32::consts::FRAC_PI_2).sin()
+}
+
+/// The time at which [`slide_ease`] has gone `done` of the way.
+fn slide_ease_inverse(done: f32) -> f32 {
+    done.clamp(0., 1.).asin() / std::f32::consts::FRAC_PI_2
+}
 
 /// The repo list file. `GRIT_LIBRARY` points grit at another one, for tests.
 /// The settings live next to it.
@@ -1023,10 +1035,11 @@ impl GritApp {
             self.focus_list(window, cx);
         }
         // Turning back mid-slide starts from where the list is now.
-        let done = self
-            .sidebar_slide
-            .map_or(SIDEBAR_SLIDE, |start| start.elapsed().min(SIDEBAR_SLIDE));
-        self.sidebar_slide = Some(Instant::now() - (SIDEBAR_SLIDE - done));
+        let done = self.sidebar_slide.map_or(1., |start| {
+            slide_ease(start.elapsed().as_secs_f32() / SIDEBAR_SLIDE.as_secs_f32())
+        });
+        let elapsed = SIDEBAR_SLIDE.mul_f32(slide_ease_inverse(1. - done));
+        self.sidebar_slide = Some(Instant::now() - elapsed);
         self.hide_sidebar = hide;
         self.save_settings(cx, |s| s.hide_sidebar = hide);
         cx.notify();
@@ -1045,8 +1058,7 @@ impl GritApp {
             return end;
         }
         window.request_animation_frame();
-        // Fast at first, slowing to a stop.
-        let eased = 1. - (1. - t).powi(3);
+        let eased = slide_ease(t);
         if self.hide_sidebar { 1. - eased } else { eased }
     }
 
@@ -1844,4 +1856,24 @@ fn folder_name(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIDEBAR_SLIDE, slide_ease, slide_ease_inverse};
+
+    #[test]
+    fn slide_starts_gently_and_turning_back_keeps_the_list_where_it_is() {
+        // One slow frame in moves the list less than a third of the way.
+        let frame = 33. / SIDEBAR_SLIDE.as_millis() as f32;
+        assert!(slide_ease(frame) < 0.3);
+        assert_eq!(slide_ease(0.), 0.);
+        assert!((slide_ease(1.) - 1.).abs() < 1e-6);
+        // Turning back starts the other way from the same place.
+        for t in [0.1, 0.4, 0.7, 0.95] {
+            let done = slide_ease(t);
+            let back = slide_ease(slide_ease_inverse(1. - done));
+            assert!((back - (1. - done)).abs() < 1e-4, "{t}");
+        }
+    }
 }
