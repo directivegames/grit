@@ -1,5 +1,5 @@
 //! The update offer in the status bar. A release build asks GitHub for the
-//! latest release when it starts and every 30 minutes after; a newer one is
+//! latest release when it starts and every 5 minutes after; a newer one is
 //! offered, downloaded on request, and installed by a restart.
 
 use std::time::Duration;
@@ -13,7 +13,7 @@ use grit_core::update::install::{self, Install};
 use grit_core::update::{self, check_now, current_version, download_and_install};
 
 /// How long between checks while grit runs.
-const RECHECK: Duration = Duration::from_secs(30 * 60);
+const RECHECK: Duration = Duration::from_secs(5 * 60);
 
 enum State {
     Idle,

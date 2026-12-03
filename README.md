@@ -77,7 +77,7 @@ In the terminal, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to the shell.
 
 ## Updates
 
-grit checks for a new release when it starts and every 30 minutes after, and shows an **Update** button when there is one. Or run `grit --update`.
+grit checks for a new release when it starts and every 5 minutes after, and shows an **Update** button when there is one. Or run `grit --update`.
 
 ## Data
 

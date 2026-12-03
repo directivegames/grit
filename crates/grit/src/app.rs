@@ -1347,12 +1347,10 @@ impl GritApp {
             .on_click(move |ix, window, cx| {
                 let _ = tab_app.update(cx, |app, cx| app.show_tab(*ix == 1, window, cx));
             });
-        let header = crate::diff_view::tint_header(h_flex(), focused, theme)
+        let header = h_flex()
             .flex_none()
             .pl_1()
             .pr_1()
-            // Room between the buttons and the filter box under them.
-            .pb_1()
             .gap_1()
             // Only as wide as its tabs, so its line ends with them. On a
             // sidebar too narrow for both, the tabs are cut, not the buttons.
@@ -1418,7 +1416,10 @@ impl GritApp {
             return v_flex()
                 .size_full()
                 .track_focus(&self.sidebar_focus)
-                .child(header)
+                .child(
+                    crate::diff_view::tint_header(div().flex_none(), focused, cx.theme())
+                        .child(header),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -1585,7 +1586,8 @@ impl GritApp {
         });
         // Enter in the filter opens the first repo it found.
         let filter = crate::nav::filter_keys_to(
-            div().flex_none().px_2().pb_2(),
+            // Room above the box, so the header's tint stops short of it.
+            div().flex_none().px_2().pt_1p5().pb_2(),
             &self.tree,
             Some(|id| id.starts_with("repo:")),
         )
@@ -1600,7 +1602,9 @@ impl GritApp {
         v_flex()
             .size_full()
             .track_focus(&self.sidebar_focus)
-            .child(header)
+            .child(
+                crate::diff_view::tint_header(div().flex_none(), focused, cx.theme()).child(header),
+            )
             .child(filter)
             .child(
                 crate::nav::tree_keys(
