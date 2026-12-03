@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.3.0 (2026-12-03)
+
+- More themes: Nord, Dracula, Gruvbox, Solarized, One, Tokyo Night and Catppuccin, in light and dark versions. Pick one with the palette button above the repo list. grit remembers the light and the dark theme you picked, and **Follow the system** switches between them.
+- Branches: right-click a branch to make a new branch from it, rename it, push it or delete it. Right-click **Branches** or a commit to make a branch there. Deleting asks first, and warns when commits would be lost. Remote branches can be deleted too, after a confirmation.
+- Submodules: right-click **Submodules** to add one, or to update or sync all of them. Right-click a submodule to update, sync or remove it. Removing asks first.
+
 ## 0.2.1 (2026-12-03)
 
 - A `*` after a repo or worktree in the list on the left means it has local changes. A `*` after a submodule means it has changes.

@@ -6,9 +6,12 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui_kit::component::theme::{Theme, ThemeMode};
+use gpui_kit::component::theme::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
-use grit_core::settings::{ThemeChoice, clamp_scale};
+use grit_core::settings::{Settings, ThemeChoice, clamp_scale};
+
+/// grit's own themes, on top of GPUI Kit's default light and dark ones.
+const THEMES: &str = include_str!("../resources/themes.json");
 
 /// The scale as `f32` bits. The UI thread is the only writer.
 static SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
@@ -32,9 +35,24 @@ pub fn set_scale(scale: f32, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Switches the theme, keeping the scale.
-pub fn set_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
-    let mode = match choice {
+/// Adds grit's own themes to the ones the theme menu offers.
+pub fn load_themes(cx: &mut App) {
+    // The file ships inside grit; a test checks that it parses.
+    let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(THEMES);
+}
+
+/// Shows the light or dark theme the settings pick, keeping the scale.
+pub fn set_theme(settings: &Settings, window: &mut Window, cx: &mut App) {
+    let registry = ThemeRegistry::global(cx);
+    let pick = |name: Option<&str>, mode: ThemeMode| {
+        name.and_then(|name| registry.themes().get(name))
+            .filter(|theme| theme.mode == mode)
+            .cloned()
+            .unwrap_or_else(|| registry.default_themes()[&mode].clone())
+    };
+    let light = pick(settings.light_theme.as_deref(), ThemeMode::Light);
+    let dark = pick(settings.dark_theme.as_deref(), ThemeMode::Dark);
+    let mode = match settings.theme {
         ThemeChoice::Light => ThemeMode::Light,
         ThemeChoice::Dark => ThemeMode::Dark,
         ThemeChoice::System => match window.appearance() {
@@ -44,6 +62,10 @@ pub fn set_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
     };
     // The first call learns the unscaled sizes; a mode change puts them back.
     remember_base(cx);
+    let theme = Theme::global_mut(cx);
+    theme.light_theme = light;
+    theme.dark_theme = dark;
+    // Changing to the mode loads its theme, even when the mode is the same.
     Theme::change(mode, Some(window), cx);
     apply_font_size(cx);
 }
@@ -64,4 +86,17 @@ fn apply_font_size(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.font_size = px(base * scale);
     theme.mono_font_size = px(mono * scale);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::theme::{ThemeMode, ThemeSet};
+
+    #[test]
+    fn bundled_themes_parse_with_both_modes() {
+        let set: ThemeSet = serde_json::from_str(super::THEMES).unwrap();
+        assert!(set.themes.len() >= 10);
+        assert!(set.themes.iter().any(|t| t.mode == ThemeMode::Light));
+        assert!(set.themes.iter().any(|t| t.mode == ThemeMode::Dark));
+    }
 }

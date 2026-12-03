@@ -39,6 +39,24 @@ pub enum RefsEvent {
     },
     /// Open the submodule at this path in the work folder.
     OpenSubmodule(String),
+    /// Make a branch that starts at this branch (`main`, `origin/main`).
+    NewBranch(String),
+    RenameBranch(String),
+    DeleteBranch(String),
+    PushBranch {
+        remote: String,
+        name: String,
+    },
+    DeleteRemoteBranch {
+        remote: String,
+        name: String,
+    },
+    AddSubmodule,
+    /// Check out a submodule at its recorded commit; `None` does them all.
+    UpdateSubmodule(Option<String>),
+    /// Copy the URL in `.gitmodules` to the config; `None` does them all.
+    SyncSubmodule(Option<String>),
+    RemoveSubmodule(String),
 }
 
 #[derive(Clone)]
@@ -617,7 +635,8 @@ impl Render for RefsPanel {
                     )
             })
             .context_menu(move |_ix, entry, menu, _window, _cx| {
-                let Some(node) = menu_nodes.get(&entry.item().id) else {
+                let id = entry.item().id.clone();
+                let Some(node) = menu_nodes.get(&id) else {
                     return menu;
                 };
                 let item = |label: String, event: Rc<dyn Fn() -> RefsEvent>| {
@@ -631,27 +650,74 @@ impl Render for RefsPanel {
                     Some(head) => format!("Merge {name} into {head}…"),
                     None => format!("Merge {name}…"),
                 };
+                // An event made from one name, for the menu items below.
+                let with = |name: &str, make: fn(String) -> RefsEvent| {
+                    let name = name.to_string();
+                    Rc::new(move || make(name.clone())) as Rc<dyn Fn() -> RefsEvent>
+                };
                 match node {
+                    Node::Section if id.as_ref() == BRANCHES => menu.item(item(
+                        "New branch…".into(),
+                        with("HEAD", RefsEvent::NewBranch),
+                    )),
+                    Node::Section if id.as_ref() == SUBMODULES => menu
+                        .item(item(
+                            "Add submodule…".into(),
+                            Rc::new(|| RefsEvent::AddSubmodule),
+                        ))
+                        .separator()
+                        .item(item(
+                            "Update all submodules".into(),
+                            Rc::new(|| RefsEvent::UpdateSubmodule(None)),
+                        ))
+                        .item(item(
+                            "Sync all submodule URLs".into(),
+                            Rc::new(|| RefsEvent::SyncSubmodule(None)),
+                        )),
                     Node::Branch {
                         head: is_head,
                         name,
                         ..
                     } => {
-                        if *is_head {
-                            return menu;
+                        let mut menu = menu;
+                        if !*is_head {
+                            menu = menu
+                                .item(item(
+                                    format!("Check out {name}…"),
+                                    with(name, |branch| RefsEvent::Checkout {
+                                        remote: None,
+                                        branch,
+                                    }),
+                                ))
+                                .item(item(merge_label(name), with(name, RefsEvent::Merge)))
+                                .separator();
                         }
-                        let (a, b) = (name.clone(), name.clone());
-                        menu.item(item(
-                            format!("Check out {name}…"),
-                            Rc::new(move || RefsEvent::Checkout {
-                                remote: None,
-                                branch: a.clone(),
-                            }),
-                        ))
-                        .item(item(
-                            merge_label(name),
-                            Rc::new(move || RefsEvent::Merge(b.clone())),
-                        ))
+                        menu = menu
+                            .item(item(
+                                format!("New branch from {name}…"),
+                                with(name, RefsEvent::NewBranch),
+                            ))
+                            .item(item(
+                                format!("Rename {name}…"),
+                                with(name, RefsEvent::RenameBranch),
+                            ));
+                        if let Some(remote) = &remote {
+                            let (r, n) = (remote.clone(), name.clone());
+                            menu = menu.item(item(
+                                format!("Push {name} to {remote}"),
+                                Rc::new(move || RefsEvent::PushBranch {
+                                    remote: r.clone(),
+                                    name: n.clone(),
+                                }),
+                            ));
+                        }
+                        if !*is_head {
+                            menu = menu.separator().item(item(
+                                format!("Delete {name}…"),
+                                with(name, RefsEvent::DeleteBranch),
+                            ));
+                        }
+                        menu
                     }
                     Node::RemoteBranch { remote, name, .. } => {
                         let full = format!("{remote}/{name}");
@@ -667,6 +733,18 @@ impl Render for RefsPanel {
                             merge_label(&full),
                             Rc::new(move || RefsEvent::Merge(b.clone())),
                         ))
+                        .separator()
+                        .item(item(
+                            format!("New branch from {full}…"),
+                            with(&full, RefsEvent::NewBranch),
+                        ))
+                        .item(item(format!("Delete {full}…"), {
+                            let (r, n) = (remote.clone(), name.clone());
+                            Rc::new(move || RefsEvent::DeleteRemoteBranch {
+                                remote: r.clone(),
+                                name: n.clone(),
+                            })
+                        }))
                     }
                     Node::Tag { name, .. } => {
                         let (a, b, c) = (name.clone(), name.clone(), name.clone());
@@ -694,13 +772,24 @@ impl Render for RefsPanel {
                             None => menu,
                         }
                     }
-                    Node::Submodule { path } => {
-                        let p = path.clone();
-                        menu.item(item(
+                    Node::Submodule { path } => menu
+                        .item(item(
                             format!("Open {path}"),
-                            Rc::new(move || RefsEvent::OpenSubmodule(p.clone())),
+                            with(path, RefsEvent::OpenSubmodule),
                         ))
-                    }
+                        .item(item(
+                            format!("Update {path}"),
+                            with(path, |p| RefsEvent::UpdateSubmodule(Some(p))),
+                        ))
+                        .item(item(
+                            "Sync URL".into(),
+                            with(path, |p| RefsEvent::SyncSubmodule(Some(p))),
+                        ))
+                        .separator()
+                        .item(item(
+                            format!("Remove {path}…"),
+                            with(path, RefsEvent::RemoveSubmodule),
+                        )),
                     _ => menu,
                 }
             })

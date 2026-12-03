@@ -64,7 +64,9 @@ The refresh button above the list scans the added folders again and picks up rep
 - The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders. A `*` after a submodule means it has changes. Double-click a submodule, or right-click it and choose **Open**, to open it. One that is not checked out yet is initialized first.
 - Click a ref to jump to its commit. The filter box searches every section.
 - Double-click a branch to check it out. A remote branch gets a local branch of the same name that tracks it. grit asks before it switches.
-- Right-click a branch to check it out or merge it into the branch you are on.
+- Right-click a branch to check it out, merge it into the branch you are on, make a new branch from it, rename it, push it to the remote or delete it. Right-click **Branches** to make a branch from the commit you are on, or a commit to make one there. A new branch is checked out unless you untick the box.
+- Deleting a branch asks first, and says when its commits are on no other branch and would be lost. Deleting a remote branch asks first too.
+- Right-click **Submodules** to add a submodule, check out all of them at the commits the repo records (**Update**), or copy their URLs from `.gitmodules` (**Sync**). Right-click one submodule to open, update, sync or remove it. Removing asks first, deletes the submodule's folder and its clone, and stages the removal for you to commit.
 - Right-click a commit and choose **Create tag here** to tag it. Add a message for an annotated tag.
 - Right-click a tag to delete it, push it to the remote, or delete it from the remote.
 
@@ -91,7 +93,7 @@ grit reads the repo again when you switch back to its window, so changes you mad
 
 **Look and size**
 
-- grit follows the system's light or dark mode. The sun and moon button above the repo list picks one for good.
+- grit follows the system's light or dark mode. The palette button above the repo list picks a theme for good: the default light or dark one, or Nord, Dracula, Gruvbox, Solarized, One, Tokyo Night or Catppuccin. **Follow the system** goes back to switching between the light and dark themes you picked last.
 - Ctrl and plus or minus (⌘ on macOS) make everything bigger or smaller; Ctrl+0 goes back to normal. grit remembers the size.
 - Drag the lines between panels to resize them. grit remembers the sizes, for every repo.
 
@@ -125,7 +127,7 @@ grit remembers your repo list in `library.json`, and your theme, size and panel 
 - **Windows:** `%APPDATA%\grit\`
 - **macOS:** `~/Library/Application Support/grit/`
 
-grit changes a repo only when you ask it to: staging, discarding, committing, checking out, merging, tagging, fetching, pulling and pushing, or commands you run in its terminal.
+grit changes a repo only when you ask it to: staging, discarding, committing, checking out, merging, tagging, making, renaming or deleting branches, adding, updating or removing submodules, fetching, pulling and pushing, or commands you run in its terminal.
 
 ## Not there yet
 
@@ -133,7 +135,7 @@ These are planned but not done:
 
 - **Diffs:** side-by-side view, and diffs against other parents of a merge.
 - **Staging:** single hunks or lines.
-- **Branches and stashes:** creating, renaming or deleting branches, and applying or dropping stashes.
+- **Stashes:** applying or dropping them.
 - **Terminal:** selecting text with the mouse.
 - **Refresh:** picking up changes made on disk while grit stays in front.
 - **Signed builds.**

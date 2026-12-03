@@ -51,7 +51,9 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Branches from the refs tree: double-click a local or remote branch to check it out (a remote one gets a local branch that tracks it), after a confirmation; right-click a branch to check it out or merge it into the checked-out branch | `crates/grit-core/src/branch.rs`, `crates/grit/src/refs_panel.rs`, `crates/grit/src/repo_view.rs` |
 | Tags: right-click a commit to tag it (lightweight, or annotated with a message); right-click a tag to delete it, push it, or delete it from the remote. Deleting asks first | `crates/grit-core/src/branch.rs`, `crates/grit/src/repo_view.rs` |
 | Local changes: pick several files (Ctrl or Cmd click, Shift click, Ctrl+A) and stage, unstage or discard them together. Discarding asks first; it restores tracked files and deletes untracked ones (Delete key or the undo button) | `crates/grit-core/src/status.rs`, `crates/grit/src/changes_panel.rs` |
-| Light and dark theme, following the system until picked with the button above the repo list | `crates/grit/src/zoom.rs`, `crates/grit/src/app.rs` |
+| Light and dark theme, following the system until picked with the palette button above the repo list. Eleven bundled themes besides GPUI Kit's defaults (Nord, Dracula, Gruvbox, Solarized, One, Tokyo Night, Catppuccin; light and dark). The last light and dark theme picked are saved, and Follow the system switches between them | `crates/grit/resources/themes.json`, `crates/grit/src/zoom.rs`, `crates/grit/src/app.rs`, `crates/grit-core/src/settings.rs` |
+| Branch actions from the refs tree: new branch from a branch, from HEAD (right-click Branches) or from a commit (right-click it), checked out unless unticked; rename; push to the default remote with upstream; delete, asking first and saying when commits not on HEAD or the upstream would be lost; delete a remote branch, asking first | `crates/grit-core/src/branch.rs`, `crates/grit/src/refs_panel.rs`, `crates/grit/src/repo_view.rs`, `crates/grit/src/form.rs` |
+| Submodule actions from the refs tree: add (URL and folder; the folder defaults to the URL's last part), update or sync one or all, and remove one after asking (deinit, `git rm`, and its clone under `.git/modules`). The repo list reads the submodules again afterwards | `crates/grit-core/src/submodule.rs`, `crates/grit/src/refs_panel.rs`, `crates/grit/src/repo_view.rs`, `crates/grit/src/app.rs` |
 | UI scale: Ctrl or Cmd with plus, minus and zero. Saved with the theme in `settings.json` next to the repo list | `crates/grit-core/src/settings.rs`, `crates/grit/src/zoom.rs` |
 | Panel sizes: the repo list, refs, local changes, history height, a commit's files and the terminal keep the size they were dragged to, in `settings.json`, for every repo and the next start | `crates/grit-core/src/settings.rs`, `crates/grit/src/prefs.rs` |
 | A button above the repo list scans every added folder again and reads every repo's worktrees again | `crates/grit-core/src/library.rs`, `crates/grit/src/app.rs` |
@@ -64,7 +66,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 - Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
 - Diff against another parent of a merge commit.
 - Staging or discarding single hunks and lines.
-- Actions in the refs tree: create, rename and delete branches, apply or drop a stash.
+- Actions in the refs tree: apply or drop a stash.
 - Terminal: selecting and copying text with the mouse, clickable links, more than one terminal per work folder.
 - Refreshing when a repo changes on disk while the window stays in front.
 - Code signing (Windows Authenticode, macOS Developer ID and notarization).

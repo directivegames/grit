@@ -14,6 +14,7 @@ pub const MIN_SCALE: f32 = 0.6;
 pub const MAX_SCALE: f32 = 2.0;
 pub const SCALE_STEP: f32 = 0.1;
 
+/// Which of the two themes shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
@@ -28,6 +29,10 @@ pub enum ThemeChoice {
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    /// The light theme by name; `None` is GPUI Kit's default light theme.
+    pub light_theme: Option<String>,
+    /// The dark theme by name; `None` is GPUI Kit's default dark theme.
+    pub dark_theme: Option<String>,
     /// 1.0 is the normal size.
     pub ui_scale: f32,
     /// Panel sizes in pixels, by panel name, as the user dragged them.
@@ -38,6 +43,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::System,
+            light_theme: None,
+            dark_theme: None,
             ui_scale: 1.0,
             panels: BTreeMap::new(),
         }
@@ -95,6 +102,8 @@ mod tests {
 
         let settings = Settings {
             theme: ThemeChoice::Dark,
+            light_theme: None,
+            dark_theme: Some("Nord".into()),
             ui_scale: 1.2,
             panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
         };

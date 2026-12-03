@@ -59,6 +59,70 @@ pub fn create_tag(repo: &Path, name: &str, target: &str, message: &str) -> Resul
     }
 }
 
+/// Makes branch `name` at `start` (a branch, tag or commit), and switches to
+/// it when `checkout` is set.
+pub fn create_branch(repo: &Path, name: &str, start: &str, checkout: bool) -> Result<()> {
+    check_name(name)?;
+    check_name(start)?;
+    let args: &[&str] = if checkout {
+        &["switch", "--create", name, start]
+    } else {
+        &["branch", name, start]
+    };
+    git(repo, args, None).map(drop)
+}
+
+/// `git branch -m <old> <new>`. Renaming the checked-out branch is fine.
+pub fn rename_branch(repo: &Path, old: &str, new: &str) -> Result<()> {
+    check_name(old)?;
+    check_name(new)?;
+    git(repo, &["branch", "--move", old, new], None).map(drop)
+}
+
+/// Whether deleting local branch `name` loses no commits: they are on the
+/// checked-out branch, or on the branch's upstream.
+pub fn is_merged(repo: &Path, name: &str) -> Result<bool> {
+    check_name(name)?;
+    let on = |target: &str| git(repo, &["merge-base", "--is-ancestor", name, target], None).is_ok();
+    Ok(on("HEAD") || on(&format!("{name}@{{upstream}}")))
+}
+
+/// Deletes local branch `name`, merged or not: the caller asks first.
+pub fn delete_branch(repo: &Path, name: &str) -> Result<()> {
+    check_name(name)?;
+    git(repo, &["branch", "--delete", "--force", name], None).map(drop)
+}
+
+/// Pushes local branch `name` to `remote` and makes the remote branch its
+/// upstream: `git push --set-upstream <remote> <name>`.
+pub fn push_branch(repo: &Path, remote: &str, name: &str) -> Result<()> {
+    check_name(remote)?;
+    check_name(name)?;
+    git(
+        repo,
+        &[
+            "push",
+            "--set-upstream",
+            remote,
+            &format!("refs/heads/{name}:refs/heads/{name}"),
+        ],
+        None,
+    )
+    .map(drop)
+}
+
+/// Deletes branch `name` on `remote`: `git push <remote> --delete <name>`.
+pub fn delete_remote_branch(repo: &Path, remote: &str, name: &str) -> Result<()> {
+    check_name(remote)?;
+    check_name(name)?;
+    git(
+        repo,
+        &["push", "--delete", remote, &format!("refs/heads/{name}")],
+        None,
+    )
+    .map(drop)
+}
+
 /// `git tag --delete <name>`: deletes the tag here, not on any remote.
 pub fn delete_tag(repo: &Path, name: &str) -> Result<()> {
     check_name(name)?;
@@ -174,6 +238,83 @@ mod tests {
         checkout(&clone, "main").unwrap();
         checkout_remote(&clone, "origin", "feature").unwrap();
         assert_eq!(head_branch(&clone), "feature");
+    }
+
+    fn branches(repo: &Path, args: &[&str]) -> Vec<String> {
+        let mut all = vec!["branch", "--format=%(refname:short)"];
+        all.extend(args);
+        let out = git(repo, &all, None).unwrap();
+        String::from_utf8_lossy(&out)
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn create_rename_and_delete_branches() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+
+        create_branch(repo, "topic", "main", false).unwrap();
+        assert_eq!(head_branch(repo), "main");
+        create_branch(repo, "work", "feature", true).unwrap();
+        assert_eq!(head_branch(repo), "work");
+        assert!(
+            create_branch(repo, "topic", "main", false).is_err(),
+            "already there"
+        );
+        assert!(create_branch(repo, "-x", "main", false).is_err());
+
+        rename_branch(repo, "work", "work2").unwrap();
+        assert_eq!(head_branch(repo), "work2");
+        assert_eq!(branches(repo, &[]), ["feature", "main", "topic", "work2"]);
+
+        // A commit only on topic: not merged until main has it.
+        checkout(repo, "topic").unwrap();
+        fs::write(repo.join("t.txt"), "t\n").unwrap();
+        git(repo, &["add", "-A"], None).unwrap();
+        git(repo, &["commit", "-q", "-m", "topic"], None).unwrap();
+        checkout(repo, "main").unwrap();
+        assert!(is_merged(repo, "feature").unwrap());
+        assert!(!is_merged(repo, "topic").unwrap());
+
+        delete_branch(repo, "topic").unwrap();
+        delete_branch(repo, "feature").unwrap();
+        assert_eq!(branches(repo, &[]), ["main", "work2"]);
+        assert!(delete_branch(repo, "main").is_err(), "checked out");
+    }
+
+    #[test]
+    fn push_a_branch_then_delete_it_on_the_remote() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let bare = remote_dir.path().join("origin.git");
+        git(
+            repo,
+            &["init", "-q", "--bare", bare.to_str().unwrap()],
+            None,
+        )
+        .unwrap();
+        git(
+            repo,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+            None,
+        )
+        .unwrap();
+
+        push_branch(repo, "origin", "feature").unwrap();
+        let up = git(
+            repo,
+            &["rev-parse", "--abbrev-ref", "feature@{upstream}"],
+            None,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&up).trim(), "origin/feature");
+        assert_eq!(branches(&bare, &[]), ["feature"]);
+
+        delete_remote_branch(repo, "origin", "feature").unwrap();
+        assert!(branches(&bare, &[]).is_empty());
     }
 
     #[test]

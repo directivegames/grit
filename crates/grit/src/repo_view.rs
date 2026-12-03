@@ -2,15 +2,11 @@
 //! in the middle with a commit's or a local file's diff under it, and the
 //! local changes on the right, all on screen at once.
 
-use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use futures::StreamExt as _;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{
@@ -30,6 +26,7 @@ use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
 use crate::confirm::{Question, confirm};
 use crate::diff_view::selection_color;
+use crate::form::{Form, open_form};
 use crate::graph_view::{graph_cell, graph_width};
 use crate::refs_panel::{RefsEvent, RefsPanel};
 use crate::terminal_view::{TerminalEvent, TerminalView};
@@ -72,6 +69,8 @@ const ROW_HEIGHT: f32 = 26.;
 pub enum RepoViewEvent {
     /// Open the work folder at this path: a submodule, or the repo holding one.
     Open(PathBuf),
+    /// A submodule was added, removed or checked out: read them again.
+    SubmodulesChanged,
 }
 
 impl EventEmitter<RepoViewEvent> for RepoView {}
@@ -271,6 +270,18 @@ impl RepoView {
         cx: &mut Context<Self>,
         action: impl FnOnce(&Path) -> anyhow::Result<()> + Send + 'static,
     ) {
+        self.run_git_then(op, done, cx, action, |_, _| {});
+    }
+
+    /// [`Self::run_git`], then `then` once git is done, whether it worked or not.
+    fn run_git_then(
+        &mut self,
+        op: Option<RemoteOp>,
+        done: SharedString,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&Path) -> anyhow::Result<()> + Send + 'static,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         if self.busy {
             return;
         }
@@ -291,6 +302,7 @@ impl RepoView {
                 this.reload_history(cx);
                 this.refresh(cx);
                 this._web_task = Self::load_web_url(this.path.clone(), cx);
+                then(this, cx);
             });
         }));
         cx.notify();
@@ -310,6 +322,156 @@ impl RepoView {
             RefsEvent::Show(id) => self.jump(*id, cx),
             RefsEvent::OpenSubmodule(name) => {
                 cx.emit(RepoViewEvent::Open(submodule::folder_of(&self.path, name)));
+            }
+            RefsEvent::NewBranch(start) => {
+                let from = if start == "HEAD" {
+                    self.head_branch(cx)
+                        .unwrap_or_else(|| "the checked-out commit".into())
+                } else {
+                    start.clone()
+                };
+                self.open_branch_dialog(start.clone(), from, window, cx);
+            }
+            RefsEvent::RenameBranch(old) => {
+                let old = old.clone();
+                let form = Form {
+                    title: format!("Rename {old}").into(),
+                    note: None,
+                    fields: vec![("New name".into(), old.clone())],
+                    check: None,
+                    ok: "Rename".into(),
+                };
+                open_form(form, window, cx, move |values, _, cx| {
+                    let new = values.into_iter().next().unwrap_or_default();
+                    if new.is_empty() || new == old {
+                        return false;
+                    }
+                    let old = old.clone();
+                    let done = format!("Renamed {old} to {new}");
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_git(None, done.into(), cx, move |path| {
+                            branch::rename_branch(path, &old, &new)
+                        })
+                    });
+                    true
+                });
+            }
+            RefsEvent::DeleteBranch(name) => self.ask_delete_branch(name.clone(), window, cx),
+            RefsEvent::PushBranch { remote, name } => {
+                let (remote, name) = (remote.clone(), name.clone());
+                let done = format!("Pushed {name} to {remote}");
+                self.run_git(Some(RemoteOp::Push), done.into(), cx, move |path| {
+                    branch::push_branch(path, &remote, &name)
+                });
+            }
+            RefsEvent::DeleteRemoteBranch { remote, name } => {
+                let (remote, name) = (remote.clone(), name.clone());
+                confirm(
+                    Question {
+                        title: format!("Delete {remote}/{name}?").into(),
+                        body: format!(
+                            "Deletes the branch {name} on {remote}, for everyone who fetches from it. A local branch of the same name stays."
+                        )
+                        .into(),
+                        ok: "Delete".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let (remote, name) = (remote.clone(), name.clone());
+                        let done = format!("Deleted {remote}/{name}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(None, done.into(), cx, move |path| {
+                                branch::delete_remote_branch(path, &remote, &name)
+                            })
+                        });
+                    },
+                );
+            }
+            RefsEvent::AddSubmodule => {
+                let form = Form {
+                    title: "Add submodule".into(),
+                    note: Some(
+                        "Clones a repo into a folder of this one and records it as a submodule. Commit to finish."
+                            .into(),
+                    ),
+                    fields: vec![
+                        (
+                            "URL, such as https://github.com/owner/repo.git".into(),
+                            String::new(),
+                        ),
+                        (
+                            "Folder in this repo (optional), such as libs/repo".into(),
+                            String::new(),
+                        ),
+                    ],
+                    check: None,
+                    ok: "Add".into(),
+                };
+                open_form(form, window, cx, move |values, _, cx| {
+                    let [url, folder] = <[String; 2]>::try_from(values).unwrap_or_default();
+                    let folder = if folder.is_empty() {
+                        submodule::folder_from_url(&url)
+                    } else {
+                        folder
+                    };
+                    if url.is_empty() || folder.is_empty() {
+                        return false;
+                    }
+                    let done = format!("Added submodule {folder}");
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_submodule_git(done, cx, move |path| {
+                            submodule::add(path, &url, &folder)
+                        })
+                    });
+                    true
+                });
+            }
+            RefsEvent::UpdateSubmodule(name) => {
+                let name = name.clone();
+                let done = match &name {
+                    Some(name) => format!("Updated {name}"),
+                    None => "Updated the submodules".into(),
+                };
+                self.run_submodule_git(done, cx, move |path| {
+                    submodule::update(path, name.as_deref())
+                });
+            }
+            RefsEvent::SyncSubmodule(name) => {
+                let name = name.clone();
+                let done = match &name {
+                    Some(name) => format!("Synced the URL of {name}"),
+                    None => "Synced the submodule URLs".into(),
+                };
+                self.run_git(None, done.into(), cx, move |path| {
+                    submodule::sync(path, name.as_deref())
+                });
+            }
+            RefsEvent::RemoveSubmodule(name) => {
+                let name = name.clone();
+                confirm(
+                    Question {
+                        title: format!("Remove submodule {name}?").into(),
+                        body: format!(
+                            "Deletes {name}, its clone in .git/modules and its entry in .gitmodules, and stages the removal for you to commit. Uncommitted changes and unpushed commits in it are lost."
+                        )
+                        .into(),
+                        ok: "Remove".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let name = name.clone();
+                        let done = format!("Removed submodule {name}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_submodule_git(done, cx, move |path| {
+                                submodule::remove(path, &name)
+                            })
+                        });
+                    },
+                );
             }
             RefsEvent::Checkout { remote, branch } => {
                 let (title, body) = match remote {
@@ -436,77 +598,126 @@ impl RepoView {
         };
         let target = row.id.to_string();
         let short = row.short_id.clone();
-        let summary: SharedString = row.summary.clone().into();
-        let title: SharedString = format!("Tag commit {short}").into();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Tag name, such as v1.2.0"));
-        let message = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Message (optional; makes an annotated tag)")
-        });
         let view = cx.entity().downgrade();
-        let create: Rc<dyn Fn(&mut App) -> bool> = {
-            let (name, message) = (name.clone(), message.clone());
-            Rc::new(move |cx: &mut App| {
-                let tag = name.read(cx).value().trim().to_string();
-                if tag.is_empty() {
-                    return false;
-                }
-                let text = message.read(cx).value().to_string();
-                let target = target.clone();
-                let done = format!("Tagged {short} as {tag}");
-                let _ = view.update(cx, |this, cx| {
-                    this.run_git(None, done.into(), cx, move |path| {
-                        branch::create_tag(path, &tag, &target, &text)
-                    })
-                });
-                true
-            })
+        let form = Form {
+            title: format!("Tag commit {short}").into(),
+            note: Some(row.summary.clone().into()),
+            fields: vec![
+                ("Tag name, such as v1.2.0".into(), String::new()),
+                (
+                    "Message (optional; makes an annotated tag)".into(),
+                    String::new(),
+                ),
+            ],
+            check: None,
+            ok: "Create tag".into(),
         };
-        let first = Cell::new(true);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if first.replace(false) {
-                name.update(cx, |input, cx| input.focus(window, cx));
+        open_form(form, window, cx, move |values, _, cx| {
+            let [tag, text] = <[String; 2]>::try_from(values).unwrap_or_default();
+            if tag.is_empty() {
+                return false;
             }
-            let muted = cx.theme().muted_foreground;
-            let on_ok = create.clone();
-            let on_click = create.clone();
-            dialog
-                .title(title.clone())
-                .w(upx(440.))
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(muted)
-                                .truncate()
-                                .child(summary.clone()),
+            let target = target.clone();
+            let done = format!("Tagged {short} as {tag}");
+            let _ = view.update(cx, |this, cx| {
+                this.run_git(None, done.into(), cx, move |path| {
+                    branch::create_tag(path, &tag, &target, &text)
+                })
+            });
+            true
+        });
+    }
+
+    /// Asks for a branch name, then makes the branch at `start` (a branch or
+    /// commit, shown as `from`), and checks it out if the box is ticked.
+    fn open_branch_dialog(
+        &mut self,
+        start: String,
+        from: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        let form = Form {
+            title: "New branch".into(),
+            note: Some(format!("Starts at {from}").into()),
+            fields: vec![("Branch name, such as feature/login".into(), String::new())],
+            check: Some(("Check out the new branch".into(), true)),
+            ok: "Create branch".into(),
+        };
+        open_form(form, window, cx, move |values, checkout, cx| {
+            let name = values.into_iter().next().unwrap_or_default();
+            if name.is_empty() {
+                return false;
+            }
+            let start = start.clone();
+            let done = format!("Created branch {name}");
+            let _ = view.update(cx, |this, cx| {
+                this.run_git(None, done.into(), cx, move |path| {
+                    branch::create_branch(path, &name, &start, checkout)
+                })
+            });
+            true
+        });
+    }
+
+    /// Asks whether to delete local branch `name`, saying whether commits
+    /// would be lost. Whether they would is read off the UI thread first.
+    fn ask_delete_branch(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let check = name.clone();
+        let task = cx.background_spawn(async move { branch::is_merged(&path, &check) });
+        cx.spawn_in(window, async move |this, cx| {
+            let merged = task.await.unwrap_or(false);
+            let _ = this.update_in(cx, |this, window, cx| {
+                let head = this
+                    .head_branch(cx)
+                    .unwrap_or_else(|| "the checked-out commit".into());
+                let view = cx.entity().downgrade();
+                let question = if merged {
+                    Question {
+                        title: format!("Delete branch {name}?").into(),
+                        body: format!(
+                            "Deletes the local branch {name}. Its commits are on {head} or on its upstream, so none are lost."
                         )
-                        .child(Input::new(&name))
-                        .child(Input::new(&message)),
-                )
-                .on_ok(move |_, _, cx| on_ok(cx))
-                .footer(
-                    h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            Button::new("tag-cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        .into(),
+                        ok: "Delete".into(),
+                        danger: true,
+                    }
+                } else {
+                    Question {
+                        title: format!("Delete branch {name}? It is not merged").into(),
+                        body: format!(
+                            "{name} has commits that are not on {head} or on its upstream. Deleting it loses them, unless another branch or tag has them."
                         )
-                        .child(
-                            Button::new("tag-create")
-                                .label("Create tag")
-                                .primary()
-                                .on_click(move |_, window, cx| {
-                                    if on_click(cx) {
-                                        window.close_dialog(cx);
-                                    }
-                                }),
-                        ),
-                )
+                        .into(),
+                        ok: "Delete anyway".into(),
+                        danger: true,
+                    }
+                };
+                confirm(question, window, cx, move |_, cx| {
+                    let name = name.clone();
+                    let done = format!("Deleted branch {name}");
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_git(None, done.into(), cx, move |path| {
+                            branch::delete_branch(path, &name)
+                        })
+                    });
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Runs a submodule change, then has the repo list read the submodules again.
+    fn run_submodule_git(
+        &mut self,
+        done: String,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&Path) -> anyhow::Result<()> + Send + 'static,
+    ) {
+        self.run_git_then(None, done.into(), cx, action, |_, cx| {
+            cx.emit(RepoViewEvent::SubmodulesChanged)
         });
     }
 
@@ -906,14 +1117,30 @@ impl RepoView {
                     .context_menu({
                         let view = view.clone();
                         move |menu, _, _| {
-                            let view = view.clone();
-                            menu.item(PopupMenuItem::new("Create tag here…").on_click(
+                            let (tag_view, branch_view) = (view.clone(), view.clone());
+                            menu.item(PopupMenuItem::new("Create branch here…").on_click(
                                 move |_, window, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.open_tag_dialog(ix, window, cx)
+                                    let _ = branch_view.update(cx, |this, cx| {
+                                        let Some(row) = this.commits.get(ix) else {
+                                            return;
+                                        };
+                                        let (start, from) = (
+                                            row.id.to_string(),
+                                            format!("commit {}", row.short_id),
+                                        );
+                                        this.open_branch_dialog(start, from, window, cx)
                                     });
                                 },
                             ))
+                            .item(
+                                PopupMenuItem::new("Create tag here…").on_click(
+                                    move |_, window, cx| {
+                                        let _ = tag_view.update(cx, |this, cx| {
+                                            this.open_tag_dialog(ix, window, cx)
+                                        });
+                                    },
+                                ),
+                            )
                         }
                     })
                     .child(graph_cell(&row.graph, lanes, ring_fill))

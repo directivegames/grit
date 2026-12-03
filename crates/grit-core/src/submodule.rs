@@ -83,19 +83,92 @@ pub fn folder_of(parent: &Path, name: &str) -> PathBuf {
     crate::scan::normalize(&path)
 }
 
-/// Clones and checks out the submodule `name` of `folder`, at the commit the
-/// parent records, with the submodules inside it:
-/// `git submodule update --init --recursive -- <name>`.
-pub fn initialize(folder: &Path, name: &str) -> Result<()> {
-    if name.starts_with('-') {
-        bail!("{name} is not a submodule path");
+/// Checks out submodule `name` of `folder` at the commit the parent records,
+/// cloning it first if needed, with the submodules inside it. `None` does
+/// every submodule: `git submodule update --init --recursive [-- <name>]`.
+pub fn update(folder: &Path, name: Option<&str>) -> Result<()> {
+    run_for(
+        folder,
+        &["submodule", "update", "--init", "--recursive"],
+        name,
+    )
+}
+
+/// Copies the URL in `.gitmodules` to the repo's config and to the
+/// submodule, after the URL changed: `git submodule sync --recursive`.
+pub fn sync(folder: &Path, name: Option<&str>) -> Result<()> {
+    run_for(folder, &["submodule", "sync", "--recursive"], name)
+}
+
+/// Clones `url` into `path` inside `folder` and adds it as a submodule. A
+/// repo already at `path` is added as it is.
+pub fn add(folder: &Path, url: &str, path: &str) -> Result<()> {
+    if url.trim().is_empty() || path.trim().is_empty() {
+        bail!("a submodule needs a URL and a path");
     }
+    git(folder, &["submodule", "add", "--", url, path], None)
+        .with_context(|| format!("cannot add {url} as {path} in {}", folder.display()))?;
+    Ok(())
+}
+
+/// Removes submodule `name` from `folder`: its work folder, its entry in
+/// `.gitmodules` and the index, and its clone under `.git/modules`.
+/// Uncommitted changes inside it are lost. The removal is staged, to commit.
+pub fn remove(folder: &Path, name: &str) -> Result<()> {
+    check_path(name)?;
+    let repo = gix::open(folder).with_context(|| format!("cannot open {}", folder.display()))?;
+    let modules = repo.git_dir().join("modules");
+    let clone = repo
+        .submodules()
+        .ok()
+        .flatten()
+        .into_iter()
+        .flatten()
+        .find(|m| m.path().is_ok_and(|p| p == name))
+        .and_then(|m| m.git_dir().ok());
     git(
         folder,
-        &["submodule", "update", "--init", "--recursive", "--", name],
+        &["submodule", "deinit", "--force", "--", name],
         None,
     )
-    .with_context(|| format!("cannot initialize {name} in {}", folder.display()))?;
+    .with_context(|| format!("cannot remove {name}"))?;
+    git(folder, &["rm", "--force", "--", name], None)
+        .with_context(|| format!("cannot remove {name}"))?;
+    // Only ever delete inside .git/modules.
+    if let Some(clone) = clone.filter(|c| c.starts_with(&modules) && c.is_dir()) {
+        std::fs::remove_dir_all(&clone)
+            .with_context(|| format!("cannot delete {}", clone.display()))?;
+    }
+    Ok(())
+}
+
+/// The folder a submodule from `url` goes in when none is given, as
+/// `git clone` names it: the last part of the URL without `.git`.
+pub fn folder_from_url(url: &str) -> String {
+    let last = url
+        .trim()
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\', ':'])
+        .next()
+        .unwrap_or_default();
+    last.strip_suffix(".git").unwrap_or(last).to_string()
+}
+
+fn run_for(folder: &Path, args: &[&str], name: Option<&str>) -> Result<()> {
+    let mut all = args.to_vec();
+    if let Some(name) = name {
+        check_path(name)?;
+        all.extend(["--", name]);
+    }
+    git(folder, &all, None)
+        .with_context(|| format!("git {} failed in {}", args[..2].join(" "), folder.display()))?;
+    Ok(())
+}
+
+fn check_path(name: &str) -> Result<()> {
+    if name.is_empty() || name.starts_with('-') {
+        bail!("{name} is not a submodule path");
+    }
     Ok(())
 }
 
@@ -169,10 +242,47 @@ mod tests {
         assert!(!found[0].initialized);
         assert!(found[0].children.is_empty());
 
-        initialize(&app, "libs/lib").unwrap();
+        update(&app, Some("libs/lib")).unwrap();
         let found = submodules(&app).unwrap();
         assert!(found[0].initialized);
         assert!(found[0].path.join("a.txt").is_file());
+        sync(&app, None).unwrap();
+
+        remove(&app, "libs/lib").unwrap();
+        assert!(submodules(&app).unwrap().is_empty());
+        assert!(!app.join("libs").join("lib").exists());
+        assert!(
+            !app.join(".git")
+                .join("modules")
+                .join("libs")
+                .join("lib")
+                .exists()
+        );
+        assert!(remove(&app, "--force").is_err());
+    }
+
+    #[test]
+    fn folder_from_url_takes_the_last_part_without_git() {
+        assert_eq!(folder_from_url("https://github.com/owner/repo.git"), "repo");
+        assert_eq!(folder_from_url("git@github.com:owner/tool.git/"), "tool");
+        assert_eq!(folder_from_url("../lib"), "lib");
+        assert_eq!(folder_from_url(" "), "");
+    }
+
+    #[test]
+    fn add_a_repo_already_in_the_work_folder_as_a_submodule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        repo_with_file(&app);
+        // Git refuses file:// clones by default, so add a repo that is
+        // already in place; the URL is only recorded.
+        repo_with_file(&app.join("vendor").join("x"));
+        add(&app, "https://example.com/x.git", "vendor/x").unwrap();
+        let found = submodules(&app).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "vendor/x");
+        assert!(found[0].initialized);
+        assert!(add(&app, " ", "vendor/y").is_err());
     }
 
     #[test]

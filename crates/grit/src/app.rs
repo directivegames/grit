@@ -8,8 +8,9 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::theme::ThemeRegistry;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -106,7 +107,8 @@ impl GritApp {
         prefs::init(Settings::file_for(&library_file), cx);
         let settings = prefs::get(cx).clone();
         zoom::set_scale(settings.ui_scale, cx);
-        zoom::set_theme(settings.theme, window, cx);
+        zoom::load_themes(cx);
+        zoom::set_theme(&settings, window, cx);
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(Updater::new);
@@ -122,7 +124,8 @@ impl GritApp {
             // Following the system: switch when the system does.
             cx.observe_window_appearance(window, |_, window, cx| {
                 if prefs::get(cx).theme == ThemeChoice::System {
-                    zoom::set_theme(ThemeChoice::System, window, cx);
+                    let settings = prefs::get(cx).clone();
+                    zoom::set_theme(&settings, window, cx);
                 }
             }),
             cx.observe(&tree, |this, tree, cx| this.on_tree_changed(&tree, cx)),
@@ -227,8 +230,10 @@ impl GritApp {
     fn initialize(&mut self, path: PathBuf, parent: PathBuf, name: String, cx: &mut Context<Self>) {
         self.status = Some(format!("Initializing {name}…").into());
         cx.notify();
-        let task = cx
-            .background_spawn(async move { submodule::initialize(&parent, &name).map(|()| name) });
+        let task =
+            cx.background_spawn(
+                async move { submodule::update(&parent, Some(&name)).map(|()| name) },
+            );
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -399,15 +404,27 @@ impl GritApp {
         }
     }
 
-    /// Switches between the light and the dark theme, and remembers it.
-    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let choice = if cx.theme().is_dark() {
-            ThemeChoice::Light
-        } else {
-            ThemeChoice::Dark
-        };
-        zoom::set_theme(choice, window, cx);
-        self.save_settings(cx, |s| s.theme = choice);
+    /// Shows theme `name` (dark or not) and remembers it. `None` follows the
+    /// system again, between the last light and dark themes picked.
+    fn pick_theme(
+        &mut self,
+        pick: Option<(SharedString, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_settings(cx, |s| match pick {
+            Some((name, true)) => {
+                s.dark_theme = Some(name.to_string());
+                s.theme = ThemeChoice::Dark;
+            }
+            Some((name, false)) => {
+                s.light_theme = Some(name.to_string());
+                s.theme = ThemeChoice::Light;
+            }
+            None => s.theme = ThemeChoice::System,
+        });
+        let settings = prefs::get(cx).clone();
+        zoom::set_theme(&settings, window, cx);
         cx.notify();
     }
 
@@ -494,6 +511,10 @@ impl GritApp {
                         &view,
                         |this, _, event: &RepoViewEvent, cx| match event {
                             RepoViewEvent::Open(path) => this.open_folder(path, cx),
+                            RepoViewEvent::SubmodulesChanged => {
+                                let repos = all_repos(&this.library);
+                                this.load_worktrees(repos, cx);
+                            }
                         },
                     ));
                     self.views.insert(path.clone(), view);
@@ -770,12 +791,8 @@ impl GritApp {
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let app = cx.entity().downgrade();
         let theme = cx.theme();
-        let (theme_icon, theme_tip) = if theme.is_dark() {
-            ("icons/sun.svg", "Light theme")
-        } else {
-            ("icons/moon.svg", "Dark theme")
-        };
         let header = h_flex()
             .flex_none()
             .pl_3()
@@ -798,11 +815,11 @@ impl GritApp {
             )
             .child(
                 Button::new("theme")
-                    .icon(Icon::empty().path(theme_icon))
+                    .icon(Icon::empty().path("icons/palette.svg"))
                     .ghost()
                     .xsmall()
-                    .tooltip(theme_tip)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_theme(window, cx))),
+                    .tooltip("Theme")
+                    .dropdown_menu(move |menu, _, cx| theme_menu(menu, app.clone(), cx)),
             );
         if self.library.entries.is_empty() {
             return v_flex()
@@ -1017,6 +1034,35 @@ impl Render for GritApp {
 /// The folder icon's yellow, as in Explorer and Fork.
 fn folder_color() -> Hsla {
     hsla(42. / 360., 0.92, 0.62, 1.)
+}
+
+/// The theme menu: follow the system, or one light or dark theme by name.
+fn theme_menu(menu: PopupMenu, app: WeakEntity<GritApp>, cx: &App) -> PopupMenu {
+    let follows = prefs::get(cx).theme == ThemeChoice::System;
+    let current = cx.theme().theme_name().clone();
+    let themes: Vec<(SharedString, bool)> = ThemeRegistry::global(cx)
+        .sorted_themes()
+        .iter()
+        .map(|theme| (theme.name.clone(), theme.mode.is_dark()))
+        .collect();
+    let item = |label: SharedString, checked: bool, pick: Option<(SharedString, bool)>| {
+        let app = app.clone();
+        PopupMenuItem::new(label)
+            .checked(checked)
+            .on_click(move |_, window, cx| {
+                let pick = pick.clone();
+                let _ = app.update(cx, |app, cx| app.pick_theme(pick, window, cx));
+            })
+    };
+    let mut menu = menu.item(item("Follow the system".into(), follows, None));
+    for (heading, dark) in [("Light", false), ("Dark", true)] {
+        menu = menu.separator().label(heading);
+        for (name, is_dark) in themes.iter().filter(|(_, is_dark)| *is_dark == dark) {
+            let checked = *name == current;
+            menu = menu.item(item(name.clone(), checked, Some((name.clone(), *is_dark))));
+        }
+    }
+    menu
 }
 
 /// Reads the worktrees of `repos`, and the submodules of each work folder.
