@@ -17,12 +17,14 @@ mod nav;
 mod prefs;
 mod refs_panel;
 mod repo_view;
+mod shortcuts;
 mod skin;
 mod terminal_view;
 mod theme_picker;
 mod updater;
 mod zoom;
 
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 const USAGE: &str = "Usage: grit [<folder>...]
@@ -65,13 +67,15 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
+            // grit draws its own title bar (see `app.rs`), so the system's
+            // takes no room. The title still names the window in the taskbar.
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some(format!("grit {}", env!("CARGO_PKG_VERSION")).into()),
-                    ..Default::default()
+                    ..TitleBar::title_bar_options()
                 }),
-                ..Default::default()
+                ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| app::GritApp::new(window, cx))

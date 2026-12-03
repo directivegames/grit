@@ -606,7 +606,7 @@ impl ChangesPanel {
                             Button::new(("row-action", ix))
                                 .label(button_label)
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.move_files(side, &button_path, cx);
@@ -679,7 +679,7 @@ impl ChangesPanel {
                             Button::new(SharedString::from(format!("discard-{title}")))
                                 .icon(Icon::empty().path("icons/undo-2.svg"))
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .tooltip(if picked == 1 {
                                     "Discard changes (Delete)".to_string()
                                 } else {
@@ -696,7 +696,7 @@ impl ChangesPanel {
                             Button::new(SharedString::from(format!("move-picked-{title}")))
                                 .label(format!("{some_label} {picked}"))
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_selected(cx))),
                         )
@@ -705,7 +705,7 @@ impl ChangesPanel {
                         Button::new(all_label)
                             .label(all_label)
                             .ghost()
-                            .xsmall()
+                            .small()
                             .disabled(count == 0 || busy)
                             .on_click(cx.listener(move |this, _, _, cx| match side {
                                 Side::Unstaged => {
@@ -763,7 +763,7 @@ impl ChangesPanel {
                         Button::new("commit")
                             .label(label)
                             .primary()
-                            .small()
+                            .tooltip(crate::shortcuts::tip("Commit", "Ctrl+Enter"))
                             .disabled(!can_commit)
                             .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
                     ),

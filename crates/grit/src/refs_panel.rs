@@ -189,6 +189,12 @@ impl RefsPanel {
     }
 
     /// Reads the refs again, for example after a fetch or a commit.
+    /// Puts the keys in the filter box.
+    pub fn focus_filter(&self, window: &mut Window, cx: &mut App) {
+        let handle = self.filter.focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
         let task = cx.background_spawn(async move {

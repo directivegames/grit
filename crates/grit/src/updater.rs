@@ -152,7 +152,7 @@ impl Render for Updater {
                         Button::new("update-install")
                             .label("Update")
                             .primary()
-                            .xsmall()
+                            .small()
                             .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                     ),
                     // A development build or a bare exe: only the release page.
@@ -162,7 +162,7 @@ impl Render for Updater {
                             Button::new("update-page")
                                 .label("Release page")
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .tooltip(why.clone())
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
                         )
@@ -184,7 +184,7 @@ impl Render for Updater {
                     Button::new("update-restart")
                         .label("Restart to update")
                         .primary()
-                        .xsmall()
+                        .small()
                         .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                 ),
             State::Failed(err) => row
@@ -195,7 +195,7 @@ impl Render for Updater {
                     Button::new("update-page")
                         .label("Release page")
                         .ghost()
-                        .xsmall()
+                        .small()
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 }),
         }

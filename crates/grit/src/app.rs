@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -30,7 +31,7 @@ use crate::skin::{self, Part};
 use grit_core::status;
 use grit_core::submodule::{self, Submodule};
 
-use crate::repo_view::{Page, RepoView, RepoViewEvent};
+use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
 use crate::theme_picker::{Pick, ThemePicker, ThemePickerEvent, apply_pick};
 use crate::updater::Updater;
 use crate::zoom;
@@ -40,8 +41,6 @@ use crate::zoom;
 enum Node {
     /// A folder added as a group, or a folder inside one.
     Folder { path: PathBuf },
-    /// A folder inside a work folder that submodules sit in.
-    ModuleFolder { path: PathBuf },
     /// A repo's main work folder, one of its linked worktrees, or a submodule.
     WorkFolder {
         path: PathBuf,
@@ -93,6 +92,8 @@ pub struct GritApp {
     filter: Entity<InputState>,
     query: String,
     selected: Option<PathBuf>,
+    /// The work folder open before the one open now, for Ctrl+Tab.
+    previous: Option<PathBuf>,
     /// One view per work folder opened so far, so going back to a repo is instant.
     views: HashMap<PathBuf, Entity<RepoView>>,
     status: Option<SharedString>,
@@ -195,6 +196,7 @@ impl GritApp {
             filter,
             query: String::new(),
             selected: None,
+            previous: None,
             views: HashMap::new(),
             status,
             updater,
@@ -284,9 +286,14 @@ impl GritApp {
     /// Opens the work folder that was open when grit last closed, unless the
     /// user opened another one first. One that is gone is left closed.
     fn reopen(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.selected.is_some() {
-            return;
+        if self.selected.is_none() {
+            self.go_to(path, cx);
         }
+    }
+
+    /// Opens the work folder at `path`, selecting its row when the list
+    /// shows it.
+    fn go_to(&mut self, path: &Path, cx: &mut Context<Self>) {
         let id = work_folder_id(path);
         if self.nodes.contains_key(&id) {
             self.open_folder(path, cx);
@@ -510,21 +517,80 @@ impl GritApp {
     }
 
     /// Window-wide shortcuts, seen before any view so they work wherever the
-    /// focus is: Ctrl or Cmd with plus, minus or zero for a bigger, smaller
-    /// or normal UI, and Ctrl+` for the open repo's terminal.
+    /// focus is. The full list is in `shortcuts.rs`. Git actions use
+    /// Ctrl+Shift with a letter, which neither text boxes nor shells use;
+    /// plain Ctrl keys that a shell uses go to the terminal when it has the
+    /// keys.
     fn on_app_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
-        if keys.key == "`" && keys.modifiers.control {
-            if let Some(view) = self.selected.as_ref().and_then(|p| self.views.get(p)) {
+        let m = &keys.modifiers;
+        let key = keys.key.to_lowercase();
+        let view = self
+            .selected
+            .as_ref()
+            .and_then(|p| self.views.get(p))
+            .cloned();
+        let in_terminal = view
+            .as_ref()
+            .is_some_and(|v| v.read(cx).terminal_has_focus(window, cx));
+        if key == "`" && m.control {
+            if let Some(view) = view {
                 cx.stop_propagation();
                 view.update(cx, |view, cx| view.toggle_terminal(window, cx));
             }
             return;
         }
-        if !(keys.modifiers.control || keys.modifiers.platform) || keys.modifiers.alt {
+        if key == "f5" && !(m.control || m.platform || m.alt || m.shift) {
+            if let Some(view) = view.filter(|_| !in_terminal) {
+                cx.stop_propagation();
+                view.update(cx, |view, cx| view.catch_up(cx));
+            }
             return;
         }
-        let page = match keys.key.as_str() {
+        if key == "tab" && m.control && !m.alt && !m.platform {
+            if in_terminal {
+                return;
+            }
+            cx.stop_propagation();
+            if let Some(previous) = self.previous.clone() {
+                self.go_to(&previous, cx);
+            }
+            return;
+        }
+        if !(m.control || m.platform) || m.alt {
+            return;
+        }
+        if m.shift && self.on_shift_key(&key, view.as_ref(), window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // The shell's own Ctrl keys, such as Ctrl+P and Ctrl+F, stay in the
+        // terminal. Cmd on macOS is never the shell's.
+        let shell_key = in_terminal && m.control;
+        match key.as_str() {
+            "/" => {
+                cx.stop_propagation();
+                crate::shortcuts::show(window, cx);
+                return;
+            }
+            "p" if !shell_key => {
+                cx.stop_propagation();
+                self.focus_repo_filter(window, cx);
+                return;
+            }
+            "f" if !shell_key => {
+                cx.stop_propagation();
+                match view {
+                    Some(view) if !self.sidebar_focus.contains_focused(window, cx) => {
+                        view.update(cx, |view, cx| view.focus_refs_filter(window, cx));
+                    }
+                    _ => self.focus_repo_filter(window, cx),
+                }
+                return;
+            }
+            _ => {}
+        }
+        let page = match key.as_str() {
             "1" => Some(Page::Local),
             "2" => Some(Page::Commits),
             _ => None,
@@ -533,14 +599,14 @@ impl GritApp {
             if self.sidebar_focus.contains_focused(window, cx) {
                 cx.stop_propagation();
                 self.show_tab(matches!(page, Page::Commits), window, cx);
-            } else if let Some(view) = self.selected.as_ref().and_then(|p| self.views.get(p)) {
+            } else if let Some(view) = view {
                 cx.stop_propagation();
                 view.update(cx, |view, cx| view.show_page(page, window, cx));
             }
             return;
         }
         let scale = prefs::get(cx).ui_scale;
-        let next = match keys.key.as_str() {
+        let next = match key.as_str() {
             "=" | "+" => scale + SCALE_STEP,
             "-" => scale - SCALE_STEP,
             "0" => 1.0,
@@ -554,6 +620,63 @@ impl GritApp {
             self.save_settings(cx, |s| s.ui_scale = next);
         }
         cx.notify();
+    }
+
+    /// Ctrl+Shift with a letter. Returns whether `key` is one of these;
+    /// Ctrl+Shift with = is still zoom.
+    fn on_shift_key(
+        &mut self,
+        key: &str,
+        view: Option<&Entity<RepoView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let op = match key {
+            "f" => Some(RemoteOp::Fetch),
+            "l" => Some(RemoteOp::Pull),
+            "r" => Some(RemoteOp::Rebase),
+            "p" => Some(RemoteOp::Push),
+            _ => None,
+        };
+        if let Some(op) = op {
+            if let Some(view) = view {
+                view.update(cx, |view, cx| view.remote(op, window, cx));
+            }
+            return true;
+        }
+        match key {
+            "h" => self.set_hide_submodules(!self.hide_submodules, cx),
+            "t" => {
+                if self.theme_open {
+                    self.close_theme_picker(window, cx);
+                } else {
+                    self.open_theme_picker(cx);
+                    let handle = self.theme_picker.focus_handle(cx);
+                    window.focus(&handle, cx);
+                }
+            }
+            "e" => {
+                if let Some(path) = &self.selected {
+                    cx.open_with_system(path);
+                }
+            }
+            "g" => {
+                if let Some(view) = view {
+                    view.update(cx, |view, cx| view.open_website(cx));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Puts the keys in the filter above the repo list, its text selected,
+    /// so typing a name and Enter opens that repo.
+    fn focus_repo_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |filter, cx| {
+            filter.focus(window, cx);
+            filter.select_all(window, cx);
+        });
     }
 
     /// Asks, then takes the repo or folder at `path` off the list. Its files
@@ -690,7 +813,9 @@ impl GritApp {
                 let open = path.clone();
                 self.save_settings(cx, |s| s.last_open = Some(open));
             }
-            self.selected = Some(path);
+            if self.selected.as_ref() != Some(&path) {
+                self.previous = self.selected.replace(path);
+            }
             cx.notify();
         }
         true
@@ -1034,59 +1159,25 @@ impl GritApp {
         let list = list
             .or_else(|| self.submodules.get(folder).map(Vec::as_slice))
             .unwrap_or_default();
-        self.submodule_entries(folder, submodule::by_folder(list), keep_all, nodes)
-    }
-
-    /// Rows for submodules of the work folder `folder` laid out in the
-    /// folders of their paths.
-    fn submodule_entries(
-        &self,
-        folder: &Path,
-        entries: Vec<submodule::Entry<'_>>,
-        keep_all: bool,
-        nodes: &mut HashMap<SharedString, Node>,
-    ) -> Vec<TreeItem> {
-        entries
-            .into_iter()
-            .filter_map(|entry| match entry {
-                submodule::Entry::Folder {
-                    path,
-                    label,
-                    entries,
-                } => {
-                    let keep = keep_all || self.matches(&label);
-                    let inner = self.submodule_entries(folder, entries, keep, nodes);
-                    // A folder only holds submodules, so with none left it goes.
-                    if inner.is_empty() {
-                        return None;
-                    }
-                    let path = path
-                        .split('/')
-                        .fold(folder.to_path_buf(), |p, part| p.join(part));
-                    let id: SharedString = format!("modules:{}", path.display()).into();
-                    nodes.insert(id.clone(), Node::ModuleFolder { path });
-                    Some(self.folder_item(id, label, inner))
+        list.iter()
+            .filter_map(|module| {
+                let keep = keep_all || self.matches(&module.name);
+                let inner = self.submodule_items(&module.path, Some(&module.children), keep, nodes);
+                if !keep && inner.is_empty() {
+                    return None;
                 }
-                submodule::Entry::Module { label, module } => {
-                    let keep = keep_all || self.matches(&module.name);
-                    let inner =
-                        self.submodule_items(&module.path, Some(&module.children), keep, nodes);
-                    if !keep && inner.is_empty() {
-                        return None;
-                    }
-                    let id = work_folder_id(&module.path);
-                    nodes.insert(
-                        id.clone(),
-                        Node::WorkFolder {
-                            path: module.path.clone(),
-                            branch: None,
-                            kind: FolderKind::Submodule,
-                            missing: !module.initialized,
-                            parent: Some((folder.to_path_buf(), module.name.clone())),
-                        },
-                    );
-                    Some(self.folder_item(id, label, inner))
-                }
+                let id = work_folder_id(&module.path);
+                nodes.insert(
+                    id.clone(),
+                    Node::WorkFolder {
+                        path: module.path.clone(),
+                        branch: None,
+                        kind: FolderKind::Submodule,
+                        missing: !module.initialized,
+                        parent: Some((folder.to_path_buf(), module.name.clone())),
+                    },
+                );
+                Some(self.folder_item(id, module.name.clone(), inner))
             })
             .collect()
     }
@@ -1098,6 +1189,7 @@ impl GritApp {
         let tabs = TabBar::new("repo-list-tabs")
             .underline()
             .small()
+            .last_empty_space(div())
             .selected_index(usize::from(self.pinned_tab))
             .child(Tab::new().label("Repositories"))
             .child(Tab::new().label("Pinned"))
@@ -1108,13 +1200,16 @@ impl GritApp {
             .flex_none()
             .pl_1()
             .pr_1()
+            // Room between the buttons and the filter box under them.
+            .pb_1()
             .gap_1()
-            .child(div().flex_1().min_w_0().child(tabs))
+            // Only as wide as its tabs, so its line ends with them.
+            .child(div().flex_none().child(tabs))
+            .child(div().flex_1())
             .child(
                 Button::new("rescan")
                     .icon(Icon::empty().path("icons/rotate-cw.svg"))
                     .ghost()
-                    .xsmall()
                     .tooltip("Scan the repo folders again")
                     .loading(self.rescanning)
                     .disabled(self.rescanning || self.library.entries.is_empty())
@@ -1124,13 +1219,15 @@ impl GritApp {
                 Button::new("submodules")
                     .icon(Icon::empty().path("icons/package.svg"))
                     .ghost()
-                    .xsmall()
                     .selected(!self.hide_submodules)
-                    .tooltip(if self.hide_submodules {
-                        "Show submodules"
-                    } else {
-                        "Hide submodules"
-                    })
+                    .tooltip(crate::shortcuts::tip(
+                        if self.hide_submodules {
+                            "Show submodules"
+                        } else {
+                            "Hide submodules"
+                        },
+                        "Ctrl+Shift+H",
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.set_hide_submodules(!this.hide_submodules, cx);
                     })),
@@ -1154,8 +1251,7 @@ impl GritApp {
                         Button::new("theme")
                             .icon(Icon::empty().path("icons/palette.svg"))
                             .ghost()
-                            .xsmall()
-                            .tooltip("Theme"),
+                            .tooltip(crate::shortcuts::tip("Theme", "Ctrl+Shift+T")),
                     )
                     .content(move |_, _, _| picker.clone())
             });
@@ -1306,9 +1402,7 @@ impl GritApp {
                 }));
             }
             let folder = match node {
-                Node::Folder { path }
-                | Node::ModuleFolder { path }
-                | Node::WorkFolder { path, .. } => path.clone(),
+                Node::Folder { path } | Node::WorkFolder { path, .. } => path.clone(),
             };
             if folder.is_dir() {
                 menu = menu.item(PopupMenuItem::new(REVEAL).on_click(move |_, _, cx| {
@@ -1336,7 +1430,13 @@ impl GritApp {
                     }),
                 )
         });
-        let filter = crate::nav::filter_keys(div().flex_none().px_2().pb_2(), &self.tree).child(
+        // Enter in the filter opens the first repo it found.
+        let filter = crate::nav::filter_keys_to(
+            div().flex_none().px_2().pb_2(),
+            &self.tree,
+            Some(|id| id.starts_with("repo:")),
+        )
+        .child(
             Input::new(&self.filter).small().cleanable(true).prefix(
                 Icon::empty()
                     .path("icons/search.svg")
@@ -1416,10 +1516,31 @@ impl Render for GritApp {
         let status = self.status.clone();
         let updater = self.updater.clone();
         let show_bar = status.is_some() || updater.read(cx).is_visible();
-        v_flex()
-            .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+        // grit's own title bar, in place of the system's: the app's name and
+        // the folder open on the right. Drag it to move the window.
+        let title = match &self.selected {
+            Some(path) => format!("grit  ·  {}", path.display()),
+            None => "grit".to_string(),
+        };
+        // Under a skin the bar is clear, over the skin's picture.
+        let skinned = background.is_some();
+        let title_bar = TitleBar::new()
+            .when(skinned, |bar| {
+                bar.bg(transparent_black())
+                    .border_color(transparent_black())
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(title),
+            );
+        let window = v_flex()
+            .flex_1()
+            .min_h_0()
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_app_key))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -1428,9 +1549,7 @@ impl Render for GritApp {
             .drag_over::<ExternalPaths>(|style, _, _, cx| {
                 style.bg(cx.theme().primary.opacity(0.08))
             })
-            // A skin's picture, under everything else.
             .relative()
-            .children(background)
             .children(under)
             .when_some(margins, |el, m| {
                 el.pt(m.top).pr(m.right).pb(m.bottom).pl(m.left)
@@ -1472,7 +1591,16 @@ impl Render for GritApp {
                     cx,
                 ))
             })
-            .children(over)
+            .children(over);
+        // A skin's picture, under everything else, the title bar too.
+        v_flex()
+            .size_full()
+            .relative()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .children(background)
+            .child(title_bar)
+            .child(window)
     }
 }
 
@@ -1532,7 +1660,7 @@ fn removable(node: &Node) -> Option<PathBuf> {
             kind: FolderKind::Main,
             ..
         } => Some(path.clone()),
-        Node::WorkFolder { .. } | Node::ModuleFolder { .. } => None,
+        Node::WorkFolder { .. } => None,
     }
 }
 

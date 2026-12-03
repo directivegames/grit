@@ -1,0 +1,111 @@
+//! The list of keyboard shortcuts that Ctrl+/ shows.
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::*;
+
+use crate::zoom::upx;
+
+/// Every shortcut, in groups, written with Ctrl. On macOS Ctrl becomes ⌘,
+/// except for the keys that stay on Ctrl there.
+const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Remotes",
+        &[
+            ("Ctrl+Shift+F", "Fetch"),
+            ("Ctrl+Shift+L", "Pull"),
+            ("Ctrl+Shift+R", "Rebase"),
+            ("Ctrl+Shift+P", "Push"),
+        ],
+    ),
+    (
+        "Moving around",
+        &[
+            (
+                "Ctrl+P",
+                "Go to a repo: filter the list, Enter opens the first",
+            ),
+            ("Ctrl+F", "Filter the repo list or the refs"),
+            ("Ctrl+Tab", "Back to the repo open before"),
+            (
+                "Ctrl+1, Ctrl+2",
+                "Repositories or Pinned; Local changes or Commits",
+            ),
+            (
+                "Arrows, Page Up/Down, Home, End",
+                "Move through the list you clicked last",
+            ),
+        ],
+    ),
+    (
+        "Changes",
+        &[
+            ("Space or Enter", "Stage or unstage the picked files"),
+            ("Delete", "Discard or remove what is picked (asks first)"),
+            ("Ctrl+Enter", "Commit"),
+        ],
+    ),
+    (
+        "View",
+        &[
+            ("F5", "Read the repo again"),
+            ("Ctrl+Shift+H", "Hide or show submodules"),
+            ("Ctrl+Shift+T", "Themes"),
+            ("Ctrl+Shift+E", crate::app::REVEAL),
+            ("Ctrl+Shift+G", "Open on the remote's website"),
+            ("Ctrl+`", "Show or hide the terminal"),
+            ("Ctrl and + / − / 0", "Bigger, smaller, normal size"),
+            ("Ctrl+/", "This list"),
+        ],
+    ),
+];
+
+/// `keys` as the user's system writes them: ⌘ for Ctrl on macOS, apart from
+/// Ctrl+Tab and Ctrl+`, which stay on Ctrl there.
+pub fn label(keys: &str) -> String {
+    if cfg!(target_os = "macos") && !keys.contains("Tab") && !keys.contains('`') {
+        keys.replace("Ctrl+", "⌘").replace("Ctrl ", "⌘ ")
+    } else {
+        keys.to_string()
+    }
+}
+
+/// A button's tooltip with its shortcut after it: `Fetch (Ctrl+Shift+F)`.
+pub fn tip(what: &str, keys: &str) -> SharedString {
+    format!("{what} ({})", label(keys)).into()
+}
+
+/// Shows the shortcut list. Escape or a click outside closes it.
+pub fn show(window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, |dialog, _, cx| {
+        let theme = cx.theme();
+        let groups = GROUPS.iter().map(|(heading, rows)| {
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(*heading),
+                )
+                .children(rows.iter().map(|(keys, what)| {
+                    h_flex()
+                        .gap_3()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(upx(190.))
+                                .font_family(theme.mono_font_family.clone())
+                                .child(label(keys)),
+                        )
+                        .child(div().flex_1().min_w_0().child(*what))
+                }))
+        });
+        dialog
+            .title("Keyboard shortcuts")
+            .w(upx(560.))
+            .overlay_closable(true)
+            .child(v_flex().gap_4().children(groups))
+    });
+}

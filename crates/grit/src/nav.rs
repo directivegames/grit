@@ -73,25 +73,43 @@ pub fn tree_keys(el: Div, tree: &Entity<TreeState>, filter: Option<FocusHandle>)
 /// Lets Down and Enter in a filter box go to the tree under it, so the keys
 /// reach what the filter found. With nothing picked yet, the first row is.
 pub fn filter_keys(el: Div, tree: &Entity<TreeState>) -> Div {
+    filter_keys_to(el, tree, None)
+}
+
+/// Like [`filter_keys`], but Enter picks the first row whose id `pick`
+/// accepts, such as the first repo the filter found.
+pub fn filter_keys_to(el: Div, tree: &Entity<TreeState>, pick: Option<fn(&str) -> bool>) -> Div {
     let (down, enter) = (tree.downgrade(), tree.downgrade());
     el.capture_action(move |_: &MoveDown, window, cx| {
         cx.stop_propagation();
-        enter_tree(&down, window, cx);
+        enter_tree(&down, None, window, cx);
     })
     .capture_action(move |_: &Enter, window, cx| {
         cx.stop_propagation();
-        enter_tree(&enter, window, cx);
+        enter_tree(&enter, pick, window, cx);
     })
 }
 
-fn enter_tree(tree: &WeakEntity<TreeState>, window: &mut Window, cx: &mut App) {
+fn enter_tree(
+    tree: &WeakEntity<TreeState>,
+    pick: Option<fn(&str) -> bool>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(tree) = tree.upgrade() else {
         return;
     };
     tree.update(cx, |tree, cx| {
-        if tree.selected_index().is_none() && tree.entry(0).is_some() {
-            tree.set_selected_index(Some(0), cx);
-            tree.scroll_to_item(0, ScrollStrategy::Nearest);
+        let target = match pick {
+            Some(pick) => (0..)
+                .map_while(|ix| tree.entry(ix).map(|entry| (ix, pick(&entry.item().id))))
+                .find_map(|(ix, picked)| picked.then_some(ix)),
+            None if tree.selected_index().is_none() && tree.entry(0).is_some() => Some(0),
+            None => None,
+        };
+        if let Some(ix) = target {
+            tree.set_selected_index(Some(ix), cx);
+            tree.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
     });
     let handle = tree.read(cx).focus_handle(cx);

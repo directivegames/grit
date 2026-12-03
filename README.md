@@ -21,7 +21,7 @@ The builds are not signed yet, so the first start shows a warning. On Windows, c
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts.
+A `*` after a name means the repo has local changes. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts. The title bar at the top shows the folder that is open.
 
 ## What you can do
 
@@ -31,7 +31,7 @@ A `*` after a name means the repo has local changes. The refresh button above th
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
 - **Remotes:** Fetch, Pull, Rebase and Push in the header. Right-click **Remotes** to add one, or a remote to edit or remove it.
-- **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. Submodules sit in the folders of their paths; the package button above the repo list hides or shows them.
+- **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. The package button above the repo list hides or shows submodules.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 - **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
 - **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.
@@ -50,17 +50,29 @@ grit asks before anything that is hard to undo, including pushes.
 
 ## Keyboard shortcuts
 
-On macOS, use ⌘ for Ctrl.
+On macOS, use ⌘ for Ctrl, except Ctrl+Tab and Ctrl+`. Ctrl+/ shows this list in grit, and a button with a shortcut shows it in its tooltip.
 
 | Keys | What it does |
 | --- | --- |
+| Ctrl+Shift+F, L, R, P | Fetch, Pull, Rebase, Push (Push asks first) |
+| Ctrl+P | Go to a repo: type part of its name, Enter opens the first match |
+| Ctrl+F | Filter the repo list, or the refs when a repo has the focus |
+| Ctrl+Tab | Back to the repo you had open before |
 | Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Space or Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files, or remove the picked repo, branch, tag or remote (asks first) |
 | Ctrl+Enter | Commit |
+| F5 | Read the repo again |
+| Ctrl+Shift+H | Hide or show submodules |
+| Ctrl+Shift+T | Themes |
+| Ctrl+Shift+E | Show the repo in Explorer (Finder on macOS) |
+| Ctrl+Shift+G | Open the repo on its remote's website |
 | Ctrl and + / − / 0 | Bigger, smaller, normal size |
 | Ctrl+` | Show or hide the terminal |
+| Ctrl+/ | The list of shortcuts |
+
+In the terminal, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to the shell.
 
 ## Updates
 

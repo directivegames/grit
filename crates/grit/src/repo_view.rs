@@ -19,6 +19,7 @@ use gpui_kit::*;
 
 use crate::nav;
 use crate::prefs;
+use crate::shortcuts;
 use crate::skin::{self, Part};
 use crate::zoom;
 use crate::zoom::upx;
@@ -39,7 +40,7 @@ use crate::terminal_view::{TerminalEvent, TerminalView};
 
 /// A git command that talks to a remote, run from the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RemoteOp {
+pub enum RemoteOp {
     Fetch,
     Pull,
     Rebase,
@@ -1079,22 +1080,19 @@ impl RepoView {
                          label: &'static str,
                          icon: &'static str,
                          tooltip: &'static str,
+                         keys: &'static str,
                          count: usize,
                          op: RemoteOp| {
             Button::new(id)
                 .label(label)
                 .icon(Icon::empty().path(icon))
                 .ghost()
-                .tooltip(tooltip)
+                .tooltip(shortcuts::tip(tooltip, keys))
                 .children(badge(count))
                 .loading(self.remote_op == Some(op))
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if op == RemoteOp::Push {
-                        this.ask_push(window, cx);
-                    } else {
-                        this.run_remote(op, cx);
-                    }
+                    this.remote(op, window, cx);
                 }))
         };
         let folder_tip = if cfg!(target_os = "macos") {
@@ -1109,6 +1107,7 @@ impl RepoView {
                 "Fetch",
                 "icons/refresh-cw.svg",
                 "git fetch --all",
+                "Ctrl+Shift+F",
                 0,
                 RemoteOp::Fetch,
             ))
@@ -1117,6 +1116,7 @@ impl RepoView {
                 "Pull",
                 "icons/arrow-down-to-line.svg",
                 "git pull",
+                "Ctrl+Shift+L",
                 behind,
                 RemoteOp::Pull,
             ))
@@ -1125,6 +1125,7 @@ impl RepoView {
                 "Rebase",
                 "icons/git-pull-request-arrow.svg",
                 "git pull --rebase --autostash",
+                "Ctrl+Shift+R",
                 0,
                 RemoteOp::Rebase,
             ))
@@ -1133,6 +1134,7 @@ impl RepoView {
                 "Push",
                 "icons/arrow-up-from-line.svg",
                 "git push",
+                "Ctrl+Shift+P",
                 ahead,
                 RemoteOp::Push,
             ))
@@ -1140,14 +1142,17 @@ impl RepoView {
                 Button::new("open-folder")
                     .icon(Icon::empty().path("icons/folder-open.svg"))
                     .ghost()
-                    .tooltip(folder_tip)
+                    .tooltip(shortcuts::tip(folder_tip, "Ctrl+Shift+E"))
                     .on_click(cx.listener(|this, _, _, cx| cx.open_with_system(&this.path))),
             )
             .child(
                 Button::new("open-website")
                     .icon(Icon::empty().path("icons/globe.svg"))
                     .ghost()
-                    .tooltip("Open on the remote's website")
+                    .tooltip(shortcuts::tip(
+                        "Open on the remote's website",
+                        "Ctrl+Shift+G",
+                    ))
                     .disabled(self.web_url.is_none())
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(url) = &this.web_url {
@@ -1160,7 +1165,7 @@ impl RepoView {
                     .icon(Icon::empty().path("icons/square-terminal.svg"))
                     .ghost()
                     .selected(self.show_terminal)
-                    .tooltip("Terminal (Ctrl+`)")
+                    .tooltip(shortcuts::tip("Terminal", "Ctrl+`"))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))),
             )
     }
@@ -1189,7 +1194,7 @@ impl RepoView {
                     Button::new("notice-close")
                         .icon(Icon::empty().path("icons/x.svg"))
                         .ghost()
-                        .xsmall()
+                        .small()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notice = None;
                             cx.notify();
@@ -1323,6 +1328,42 @@ impl RepoView {
                 let page = if *ix == 0 { Page::Local } else { Page::Commits };
                 let _ = view.update(cx, |this, cx| this.show_page(page, window, cx));
             })
+    }
+
+    /// Runs `op` as its header button does: Push asks first. Does nothing
+    /// while another git command runs.
+    pub fn remote(&mut self, op: RemoteOp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if op == RemoteOp::Push {
+            self.ask_push(window, cx);
+        } else {
+            self.run_remote(op, cx);
+        }
+    }
+
+    /// Opens the remote's website, as the globe button does.
+    pub fn open_website(&self, cx: &mut App) {
+        if let Some(url) = &self.web_url {
+            cx.open_url(url);
+        }
+    }
+
+    /// Puts the keys in the filter above the refs.
+    pub fn focus_refs_filter(&self, window: &mut Window, cx: &mut App) {
+        if let Some(refs) = &self.refs {
+            refs.update(cx, |refs, cx| refs.focus_filter(window, cx));
+        }
+    }
+
+    /// Whether the terminal has the keys, so keys the shell uses go to it.
+    pub fn terminal_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.show_terminal
+            && self
+                .terminal
+                .as_ref()
+                .is_some_and(|t| t.read(cx).focus_handle().contains_focused(window, cx))
     }
 
     /// Shows or hides the terminal under the columns. Showing it gives it the keys.
@@ -1520,7 +1561,6 @@ impl RepoView {
                             Button::new("parent")
                                 .label(name)
                                 .ghost()
-                                .small()
                                 .tooltip("Open the repo that holds this submodule")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(RepoViewEvent::Open(path.clone()));
@@ -1833,7 +1873,7 @@ impl RepoView {
                 Button::new("close-file-history")
                     .icon(Icon::empty().path("icons/x.svg"))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .tooltip("Back to all commits (Esc)")
                     .on_click(cx.listener(|this, _, _, cx| this.close_file_history(cx))),
             );
@@ -1999,16 +2039,18 @@ impl RepoView {
                             .label(format!("Discard {files}…"))
                             .icon(Icon::empty().path("icons/undo-2.svg"))
                             .outline()
-                            .xsmall()
+                            .small()
+                            .tooltip(shortcuts::tip("Discard", "Delete"))
                             .on_click(move |_, window, cx| {
                                 discard_changes.update(cx, |c, cx| c.discard_marked(window, cx));
                             }),
                     )
                     .child(
                         Button::new("toggle-stage")
-                            .label(action)
+                            .label(action.clone())
                             .outline()
-                            .xsmall()
+                            .small()
+                            .tooltip(shortcuts::tip(&action, "Space"))
                             .on_click(move |_, _, cx| {
                                 changes.update(cx, |c, cx| c.toggle_selected(cx));
                             }),

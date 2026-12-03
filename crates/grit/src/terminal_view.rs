@@ -308,7 +308,7 @@ impl TerminalView {
                 Button::new("terminal-restart")
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .tooltip("Restart the shell")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.start(cx);
@@ -319,7 +319,7 @@ impl TerminalView {
                 Button::new("terminal-close")
                     .icon(Icon::empty().path("icons/x.svg"))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .tooltip("Hide the terminal")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Close))),
             )

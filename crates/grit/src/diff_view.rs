@@ -423,7 +423,7 @@ impl Render for DiffView {
         let switch = self.can_preview.then(|| {
             ButtonGroup::new("diff-mode")
                 .outline()
-                .xsmall()
+                .small()
                 .child(
                     Button::new("mode-diff")
                         .label("Diff")
@@ -447,7 +447,7 @@ impl Render for DiffView {
             Button::new("open-file")
                 .icon(Icon::empty().path("icons/external-link.svg"))
                 .ghost()
-                .xsmall()
+                .small()
                 .tooltip("Open in its app")
                 .on_click(move |_, _, cx| open_file(file.repo.clone(), file.versions.clone(), cx))
         });
