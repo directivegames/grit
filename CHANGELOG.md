@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.4 (2026-12-03)
+
+- The window opens where it was when grit last closed, maximized if it was.
+- Panels keep the size you dragged them to when the window is resized or maximized, so they come back the same at the next start.
+
 ## 0.6.3 (2026-12-03)
 
 - Hot keys: Ctrl+Shift+F, L, R and P fetch, pull, rebase and push (Push still asks). Ctrl+P goes to a repo: type its name and press Enter. Ctrl+F filters the repo list or the refs. Ctrl+Tab goes back to the repo open before. F5 reads the repo again. Ctrl+Shift+T opens the themes, Ctrl+Shift+E shows the folder in Explorer (Finder), Ctrl+Shift+G opens the remote's website. Ctrl+/ lists every shortcut. On macOS use ⌘ for Ctrl.
