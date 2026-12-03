@@ -19,6 +19,7 @@ use crate::zoom::upx;
 use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
 use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
+use grit_core::status;
 
 use crate::repo_view::RepoView;
 use crate::updater::Updater;
@@ -64,6 +65,9 @@ pub struct GritApp {
     rescanning: bool,
     /// The window's own focus, so its shortcuts work before anything is clicked.
     focus: FocusHandle,
+    /// Work folders with local changes, marked with `*` in the list.
+    changed: Rc<HashSet<PathBuf>>,
+    _check_changes: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -91,6 +95,7 @@ impl GritApp {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh_selected(cx);
+                    this.check_changes(cx);
                 }
             }),
             // Following the system: switch when the system does.
@@ -127,6 +132,8 @@ impl GritApp {
             settings_file,
             rescanning: false,
             focus: cx.focus_handle(),
+            changed: Rc::default(),
+            _check_changes: None,
             _subscriptions: subscriptions,
         };
         window.focus(&this.focus, cx);
@@ -160,9 +167,48 @@ impl GritApp {
             let _ = this.update(cx, |this, cx| {
                 this.worktrees.extend(found);
                 this.rebuild_tree(cx);
+                this.check_changes(cx);
             });
         })
         .detach();
+    }
+
+    /// Finds the work folders with local changes, off the UI thread, to mark
+    /// them in the list.
+    fn check_changes(&mut self, cx: &mut Context<Self>) {
+        let mut folders = all_repos(&self.library);
+        folders.extend(
+            self.worktrees
+                .values()
+                .flatten()
+                .filter(|w| !w.is_main && !w.missing)
+                .map(|w| w.path.clone()),
+        );
+        let task = cx.background_spawn(async move { status::repos_with_changes(&folders) });
+        self._check_changes = Some(cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.changed = Rc::new(found.into_iter().collect());
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Keeps the open repo's mark in step with its local changes, which it
+    /// reads again after every stage, commit or discard.
+    fn on_view_changed(&mut self, path: &Path, view: &Entity<RepoView>, cx: &mut Context<Self>) {
+        let Some(dirty) = view.read(cx).has_changes(cx) else {
+            return;
+        };
+        if dirty != self.changed.contains(path) {
+            let changed = Rc::make_mut(&mut self.changed);
+            if dirty {
+                changed.insert(path.to_path_buf());
+            } else {
+                changed.remove(path);
+            }
+            cx.notify();
+        }
     }
 
     /// Adds dropped folders. Scanning a big folder can take a while, so it runs
@@ -216,6 +262,7 @@ impl GritApp {
                 }
                 this.rebuild_tree(cx);
                 this.load_worktrees(new_repos, cx);
+                this.check_changes(cx);
             });
         })
         .detach();
@@ -260,6 +307,7 @@ impl GritApp {
                 this.status = Some(messages.join(" · ").into());
                 this.rebuild_tree(cx);
                 this.refresh_selected(cx);
+                this.check_changes(cx);
             });
         })
         .detach();
@@ -352,6 +400,11 @@ impl GritApp {
                 Some(view) => view.update(cx, |view, cx| view.refresh(cx)),
                 None => {
                     let view = cx.new(|cx| RepoView::new(path.clone(), branch, cx));
+                    let key = path.clone();
+                    self._subscriptions
+                        .push(cx.observe(&view, move |this, view, cx| {
+                            this.on_view_changed(&key, &view, cx)
+                        }));
                     self.views.insert(path.clone(), view);
                 }
             }
@@ -629,24 +682,34 @@ impl GritApp {
         let nodes = self.nodes.clone();
         let app = cx.entity().downgrade();
         let open_id = self.selected.as_deref().map(work_folder_id);
+        let changed = self.changed.clone();
         let rows = tree(&self.tree, move |ix, entry, _selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
             let item = entry.item();
             let theme = cx.theme();
             // Like Fork: a solid yellow folder, a book for a repo, and a
             // branch in the accent colour for a linked worktree.
-            let (icon, color, dim) = match nodes.get(&item.id) {
+            let (icon, color, dim, dirty) = match nodes.get(&item.id) {
                 Some(Node::WorkFolder {
-                    linked, missing, ..
+                    path,
+                    linked,
+                    missing,
+                    ..
                 }) => {
                     let (icon, color) = if *linked {
                         ("icons/git-branch.svg", theme.info)
                     } else {
                         ("icons/book-marked.svg", theme.muted_foreground)
                     };
-                    (icon, color, *missing)
+                    (icon, color, *missing, changed.contains(path))
                 }
-                _ => ("icons/folder-solid.svg", folder_color(), false),
+                _ => ("icons/folder-solid.svg", folder_color(), false, false),
+            };
+            // A `*` after the name: the work folder has local changes.
+            let label: SharedString = if dirty {
+                format!("{}*", item.label).into()
+            } else {
+                item.label.clone()
             };
             let indent = upx(10. + 14. * entry.depth() as f32);
             // The open work folder: an accent bar at the row's edge, its
@@ -679,7 +742,7 @@ impl GritApp {
                                 .when(selected, |el| {
                                     el.font_weight(FontWeight::SEMIBOLD).text_color(theme.blue)
                                 })
-                                .child(item.label.clone()),
+                                .child(label),
                         )
                         .when(dim, |el| el.child(div().text_xs().child("missing"))),
                 )
@@ -712,7 +775,7 @@ impl GritApp {
             .size_full()
             .child(header)
             .child(filter)
-            .child(div().flex_1().min_h_0().child(rows))
+            .child(crate::nav::tree_keys(div().flex_1().min_h_0(), &self.tree).child(rows))
             .into_any_element()
     }
 

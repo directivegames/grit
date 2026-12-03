@@ -97,6 +97,8 @@ pub struct RefsPanel {
     shown: Option<SharedString>,
     /// The remote tags are pushed to, for the tag menu.
     tag_remote: Option<String>,
+    /// Submodule paths with changes, marked with `*`.
+    changed_submodules: Vec<String>,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -142,6 +144,7 @@ impl RefsPanel {
             folded: HashMap::new(),
             shown: None,
             tag_remote: None,
+            changed_submodules: Vec::new(),
             _load: None,
             _subscriptions: subscriptions,
         };
@@ -183,6 +186,14 @@ impl RefsPanel {
 
     fn filtering(&self, cx: &App) -> bool {
         !self.filter.read(cx).value().trim().is_empty()
+    }
+
+    /// Marks the submodules at `paths` as having changes.
+    pub fn set_changed_submodules(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if paths != self.changed_submodules {
+            self.changed_submodules = paths;
+            self.rebuild(cx);
+        }
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -335,7 +346,11 @@ impl RefsPanel {
             .map(|m| {
                 let id: SharedString = format!("m:{}", m.name).into();
                 nodes.insert(id.clone(), Node::Submodule);
-                TreeItem::new(id, m.path.clone())
+                if self.changed_submodules.contains(&m.path) {
+                    TreeItem::new(id, format!("{}*", m.path))
+                } else {
+                    TreeItem::new(id, m.path.clone())
+                }
             })
             .collect();
         let count = submodules.len();
@@ -669,7 +684,7 @@ impl Render for RefsPanel {
             .size_full()
             .bg(theme.sidebar)
             .child(filter)
-            .child(div().flex_1().min_h_0().child(body))
+            .child(crate::nav::tree_keys(div().flex_1().min_h_0(), &self.tree).child(body))
     }
 }
 

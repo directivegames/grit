@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::nav;
 use crate::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
 
@@ -154,20 +155,10 @@ impl CommitPanel {
     }
 
     fn on_files_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let count = self.details.as_ref().map_or(0, |d| d.files.len());
-        if count == 0 {
+        let len = self.details.as_ref().map_or(0, |d| d.files.len());
+        let page = nav::page(&self.files_scroll, len);
+        let Some(next) = nav::step(&event.keystroke.key, self.selected_file, len, page) else {
             return;
-        }
-        let last = count - 1;
-        let current = self.selected_file.unwrap_or(0);
-        let next = match event.keystroke.key.as_str() {
-            "up" => current.saturating_sub(1),
-            "down" => (current + 1).min(last),
-            "pageup" => current.saturating_sub(10),
-            "pagedown" => (current + 10).min(last),
-            "home" => 0,
-            "end" => last,
-            _ => return,
         };
         cx.stop_propagation();
         self.files_scroll

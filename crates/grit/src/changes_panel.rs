@@ -19,6 +19,7 @@ use grit_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::confirm::{Question, confirm, describe_files};
 use crate::diff_view::{DiffView, diff_title, file_row};
+use crate::nav;
 use crate::zoom::upx;
 
 pub enum ChangesEvent {
@@ -755,21 +756,16 @@ impl ChangesPanel {
                     .map(|e| (Side::Staged, e.path.clone())),
             )
             .collect();
-        if all.is_empty() {
-            return;
-        }
-        let last = all.len() - 1;
         let current = self
             .selected
             .as_ref()
-            .and_then(|sel| all.iter().position(|item| item == sel))
-            .unwrap_or(0);
-        let next = match keys.key.as_str() {
-            "up" => current.saturating_sub(1),
-            "down" => (current + 1).min(last),
-            "home" => 0,
-            "end" => last,
-            _ => return,
+            .and_then(|sel| all.iter().position(|item| item == sel));
+        let page = match self.selected.as_ref().map(|(side, _)| *side) {
+            Some(Side::Staged) => nav::page(&self.staged_scroll, self.list(Side::Staged).len()),
+            _ => nav::page(&self.unstaged_scroll, self.list(Side::Unstaged).len()),
+        };
+        let Some(next) = nav::step(&keys.key, current, all.len(), page) else {
+            return;
         };
         cx.stop_propagation();
         let (side, path) = all[next].clone();

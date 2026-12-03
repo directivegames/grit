@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.2.1 (2026-12-03)
+
+- A `*` after a repo or worktree in the list on the left means it has local changes. A `*` after a submodule means it has changes.
+- Page Up, Page Down, Home and End work in every list: repos, refs, commits, a commit's files, local changes and diffs. Page Up and Page Down move one screen.
+- Up and Down stop at the first and last row of the repo list and the refs tree instead of wrapping around.
+
 ## 0.2.0 (2026-12-03)
 
 - Double-click a branch, local or remote, to check it out, after a confirmation. A remote branch gets a local branch that tracks it.

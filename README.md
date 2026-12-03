@@ -44,6 +44,8 @@ You can also pass folders on the command line, and they are added the same way:
 grit D:\code
 ```
 
+A `*` after a repo or worktree's name means it has local changes: files to stage or commit, or untracked files. grit checks every repo when it starts and when you come back to its window.
+
 Type in the filter box above the list to find a repo or worktree by name. Right-click a top-level row and choose **Remove from grit** to stop tracking it. Nothing on disk is deleted.
 
 The refresh button above the list scans the added folders again and picks up repos and worktrees created or removed since.
@@ -57,7 +59,7 @@ The refresh button above the list scans the added folders again and picks up rep
 
 **Branches, tags and more**
 
-- The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders.
+- The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders. A `*` after a submodule means it has changes.
 - Click a ref to jump to its commit. The filter box searches every section.
 - Double-click a branch to check it out. A remote branch gets a local branch of the same name that tracks it. grit asks before it switches.
 - Right-click a branch to check it out or merge it into the branch you are on.
@@ -94,7 +96,7 @@ grit reads the repo again when you switch back to its window, so changes you mad
 
 | Keys | What it does |
 | --- | --- |
-| Up, Down, Page Up, Page Down, Home, End | Move through the list you clicked last: repos, refs, commits, a commit's files, or local changes. In a diff, they scroll. |
+| Up, Down, Page Up, Page Down, Home, End | Move through the list you clicked last: repos, refs, commits, a commit's files, or local changes. Page Up and Page Down move one screen, and the selection stops at the first and last row. In a diff, they scroll. |
 | Ctrl-click, Shift-click, Ctrl+A | Pick several changed files |
 | Space or Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files' changes (asks first) |

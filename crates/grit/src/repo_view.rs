@@ -19,6 +19,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::nav;
 use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::repo::{self, CommitRow, RefKind};
@@ -150,6 +151,12 @@ impl RepoView {
         }
     }
 
+    /// Whether the work folder has local changes, once its status is read.
+    pub fn has_changes(&self, cx: &App) -> Option<bool> {
+        let changes = self.changes.as_ref()?.read(cx);
+        changes.status().map(|status| !status.is_clean())
+    }
+
     /// Loads the commit list again from the start, after HEAD moved.
     fn reload_history(&mut self, cx: &mut Context<Self>) {
         self.commits.clear();
@@ -178,9 +185,20 @@ impl RepoView {
                     }
                 },
             ));
-            // Redraw the branch, the counts and the local diff when the status changes.
+            // Redraw the branch, the counts and the local diff when the status
+            // changes, and mark the submodules that have changes.
             self._subscriptions
-                .push(cx.observe(&changes, |_, _, cx| cx.notify()));
+                .push(cx.observe(&changes, |this, changes, cx| {
+                    let submodules = changes
+                        .read(cx)
+                        .status()
+                        .map(|s| s.submodules.clone())
+                        .unwrap_or_default();
+                    if let Some(refs) = &this.refs {
+                        refs.update(cx, |r, cx| r.set_changed_submodules(submodules, cx));
+                    }
+                    cx.notify();
+                }));
             self.changes = Some(changes);
         }
         if self.refs.is_none() {
@@ -724,16 +742,10 @@ impl RepoView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let last = self.commits.len().saturating_sub(1);
-        let current = self.selected.unwrap_or(0);
-        let next = match event.keystroke.key.as_str() {
-            "up" => current.saturating_sub(1),
-            "down" => (current + 1).min(last),
-            "pageup" => current.saturating_sub(20),
-            "pagedown" => (current + 20).min(last),
-            "home" => 0,
-            "end" => last,
-            _ => return,
+        let len = self.commits.len();
+        let page = nav::page(&self.scroll, len);
+        let Some(next) = nav::step(&event.keystroke.key, self.selected, len, page) else {
+            return;
         };
         cx.stop_propagation();
         self.select(next, cx);

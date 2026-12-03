@@ -75,6 +75,9 @@ pub struct Status {
     pub staged: Vec<StatusEntry>,
     /// Changes only in the work folder, untracked files and conflicts.
     pub unstaged: Vec<StatusEntry>,
+    /// Submodules with changes: a new commit checked out in them, or changes
+    /// inside them. Paths as in `staged` and `unstaged`.
+    pub submodules: Vec<String>,
 }
 
 impl Status {
@@ -97,6 +100,40 @@ pub fn status(repo: &Path) -> Result<Status> {
         None,
     )?;
     Ok(parse_status(&out))
+}
+
+/// Whether the work folder at `repo` has anything to commit: staged or
+/// unstaged changes, conflicts or untracked files. The repo list marks such
+/// repos. Cheaper than [`status`]: untracked folders are not listed file by file.
+pub fn has_changes(repo: &Path) -> Result<bool> {
+    let out = git(
+        repo,
+        &["status", "--porcelain", "-z", "--untracked-files=normal"],
+        None,
+    )?;
+    Ok(!out.is_empty())
+}
+
+/// Every repo in `repos` that has local changes, checked a few at a time.
+/// Repos that cannot be read are left out.
+pub fn repos_with_changes(repos: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    let workers = repos.len().clamp(1, 4);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(repo) = repos.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if has_changes(repo).unwrap_or(false) {
+                        found.lock().unwrap().push(repo.clone());
+                    }
+                }
+            });
+        }
+    });
+    found.into_inner().unwrap()
 }
 
 /// Parses `git status --porcelain=v2 -z --branch`.
@@ -128,8 +165,8 @@ pub fn parse_status(out: &[u8]) -> Status {
             // 1 XY sub mH mI mW hH hI path
             b'1' => {
                 let fields: Vec<&str> = text.splitn(9, ' ').collect();
-                if let [_, xy, .., path] = fields.as_slice() {
-                    push_xy(&mut status, xy.as_bytes(), path, None);
+                if let [_, xy, sub, .., path] = fields.as_slice() {
+                    push_xy(&mut status, xy.as_bytes(), sub, path, None);
                 }
             }
             // 2 XY sub mH mI mW hH hI Xscore path, then the old path as the next record
@@ -138,8 +175,8 @@ pub fn parse_status(out: &[u8]) -> Status {
                 let old = records
                     .next()
                     .map(|r| String::from_utf8_lossy(r).into_owned());
-                if let [_, xy, .., path] = fields.as_slice() {
-                    push_xy(&mut status, xy.as_bytes(), path, old);
+                if let [_, xy, sub, .., path] = fields.as_slice() {
+                    push_xy(&mut status, xy.as_bytes(), sub, path, old);
                 }
             }
             // u XY sub m1 m2 m3 mW h1 h2 h3 path
@@ -170,7 +207,11 @@ pub fn parse_status(out: &[u8]) -> Status {
 }
 
 /// `X` is the index side, `Y` the work folder side; `.` means unchanged.
-fn push_xy(status: &mut Status, xy: &[u8], path: &str, old_path: Option<String>) {
+/// `sub` starts with `S` for a submodule.
+fn push_xy(status: &mut Status, xy: &[u8], sub: &str, path: &str, old_path: Option<String>) {
+    if sub.starts_with('S') && !status.submodules.iter().any(|p| p == path) {
+        status.submodules.push(path.into());
+    }
     if let Some(state) = xy.first().copied().and_then(FileState::from_code) {
         status.staged.push(StatusEntry {
             path: path.into(),
@@ -451,8 +492,10 @@ mod tests {
 1 A. N... 000000 100644 100644 a b new file.txt\0\
 2 R. N... 100644 100644 100644 a b R100 dir/new.txt\0dir/old.txt\0\
 u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
+1 .M S.M. 160000 160000 160000 a a libs/sub\0\
 ? untracked.txt\0";
         let s = parse_status(out);
+        assert_eq!(s.submodules, ["libs/sub"]);
         assert_eq!(s.branch.as_deref(), Some("main"));
         assert_eq!(s.upstream.as_deref(), Some("origin/main"));
         assert_eq!((s.ahead, s.behind), (2, 1));
@@ -471,6 +514,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
                 "Mboth.txt",
                 "Mchanged.txt",
                 "!conflict.txt",
+                "Mlibs/sub",
                 "?untracked.txt"
             ]
         );
@@ -636,6 +680,36 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         discard_staged(repo, &s.staged).unwrap();
         assert!(status(repo).unwrap().is_clean());
         assert!(repo.join("a.txt").exists());
+    }
+
+    #[test]
+    fn has_changes_sees_new_edited_and_staged_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q", "-b", "main"], None).unwrap();
+        git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
+        git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        assert!(!has_changes(repo).unwrap());
+        fs::write(
+            repo.join("a.txt"),
+            "a
+",
+        )
+        .unwrap();
+        assert!(has_changes(repo).unwrap());
+        stage_all(repo).unwrap();
+        assert!(has_changes(repo).unwrap());
+        commit(repo, "first", false).unwrap();
+        assert!(!has_changes(repo).unwrap());
+        fs::write(
+            repo.join("a.txt"),
+            "b
+",
+        )
+        .unwrap();
+        let other = tmp.path().join("missing");
+        let found = repos_with_changes(&[repo.to_path_buf(), other]);
+        assert_eq!(found, [repo.to_path_buf()]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::nav;
 use crate::zoom::upx;
 use grit_core::diff::{FileDiff, LineKind};
 
@@ -38,19 +39,14 @@ impl DiffView {
         let Some(FileDiff::Text { lines, .. }) = &self.diff else {
             return;
         };
-        let last = lines.len().saturating_sub(1);
+        let len = lines.len();
         let offset = self.scroll.0.borrow().base_handle.offset().y;
         let top = (f32::from(-offset) / f32::from(upx(DIFF_ROW_HEIGHT)))
             .round()
             .max(0.) as usize;
-        let next = match event.keystroke.key.as_str() {
-            "up" => top.saturating_sub(1),
-            "down" => (top + 1).min(last),
-            "pageup" => top.saturating_sub(20),
-            "pagedown" => (top + 20).min(last),
-            "home" => 0,
-            "end" => last,
-            _ => return,
+        let page = nav::page(&self.scroll, len);
+        let Some(next) = nav::step(&event.keystroke.key, Some(top), len, page) else {
+            return;
         };
         cx.stop_propagation();
         self.scroll.scroll_to_item_strict(next, ScrollStrategy::Top);

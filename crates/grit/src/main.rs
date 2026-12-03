@@ -11,6 +11,7 @@ mod commit_panel;
 mod confirm;
 mod diff_view;
 mod graph_view;
+mod nav;
 mod refs_panel;
 mod repo_view;
 mod terminal_view;
