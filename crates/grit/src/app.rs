@@ -19,9 +19,12 @@ use crate::zoom::upx;
 use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
 use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
-use grit_core::status;
 
-use crate::repo_view::RepoView;
+use crate::prefs;
+use grit_core::status;
+use grit_core::submodule::{self, Submodule};
+
+use crate::repo_view::{RepoView, RepoViewEvent};
 use crate::updater::Updater;
 use crate::zoom;
 
@@ -30,13 +33,30 @@ use crate::zoom;
 enum Node {
     /// A folder added as a group, or a folder inside one.
     Folder,
-    /// A repo's main work folder, or one of its linked worktrees.
+    /// A repo's main work folder, one of its linked worktrees, or a submodule.
     WorkFolder {
         path: PathBuf,
         branch: Option<String>,
-        linked: bool,
+        kind: FolderKind,
+        /// Gone from disk, or a submodule that is not checked out yet.
         missing: bool,
+        /// For a submodule: the work folder that holds it, and its path in there.
+        parent: Option<(PathBuf, String)>,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FolderKind {
+    Main,
+    Linked,
+    Submodule,
+}
+
+/// What [`read_folders`] found.
+#[derive(Default)]
+struct Folders {
+    worktrees: Vec<(PathBuf, Vec<Worktree>)>,
+    submodules: Vec<(PathBuf, Vec<Submodule>)>,
 }
 
 pub struct GritApp {
@@ -44,6 +64,8 @@ pub struct GritApp {
     library_file: PathBuf,
     /// Worktrees per tracked repo, filled in the background.
     worktrees: HashMap<PathBuf, Vec<Worktree>>,
+    /// Submodules per work folder, filled with the worktrees.
+    submodules: HashMap<PathBuf, Vec<Submodule>>,
     tree: Entity<TreeState>,
     /// Tree row id → what the row stands for. Rebuilt with the tree.
     nodes: Rc<HashMap<SharedString, Node>>,
@@ -58,9 +80,6 @@ pub struct GritApp {
     status: Option<SharedString>,
     /// The update offer, shown in the status bar.
     updater: Entity<Updater>,
-    /// Theme and UI scale, saved in `settings_file` when they change.
-    settings: Settings,
-    settings_file: PathBuf,
     /// The repo list is being scanned again.
     rescanning: bool,
     /// The window's own focus, so its shortcuts work before anything is clicked.
@@ -68,6 +87,8 @@ pub struct GritApp {
     /// Work folders with local changes, marked with `*` in the list.
     changed: Rc<HashSet<PathBuf>>,
     _check_changes: Option<Task<()>>,
+    /// A submodule being initialized, to open once it is checked out.
+    open_after_load: Option<PathBuf>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -82,8 +103,8 @@ impl GritApp {
             Ok(library) => (library, None),
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
         };
-        let settings_file = Settings::file_for(&library_file);
-        let settings = Settings::load(&settings_file);
+        prefs::init(Settings::file_for(&library_file), cx);
+        let settings = prefs::get(cx).clone();
         zoom::set_scale(settings.ui_scale, cx);
         zoom::set_theme(settings.theme, window, cx);
         let tree = cx.new(|cx| TreeState::new(cx));
@@ -99,8 +120,8 @@ impl GritApp {
                 }
             }),
             // Following the system: switch when the system does.
-            cx.observe_window_appearance(window, |this, window, cx| {
-                if this.settings.theme == ThemeChoice::System {
+            cx.observe_window_appearance(window, |_, window, cx| {
+                if prefs::get(cx).theme == ThemeChoice::System {
                     zoom::set_theme(ThemeChoice::System, window, cx);
                 }
             }),
@@ -119,6 +140,7 @@ impl GritApp {
             library,
             library_file,
             worktrees: HashMap::new(),
+            submodules: HashMap::new(),
             tree,
             nodes: Rc::default(),
             collapsed: HashSet::new(),
@@ -128,12 +150,11 @@ impl GritApp {
             views: HashMap::new(),
             status,
             updater,
-            settings,
-            settings_file,
             rescanning: false,
             focus: cx.focus_handle(),
             changed: Rc::default(),
             _check_changes: None,
+            open_after_load: None,
             _subscriptions: subscriptions,
         };
         window.focus(&this.focus, cx);
@@ -148,26 +169,82 @@ impl GritApp {
         this
     }
 
-    /// Reads the worktrees of `repos` off the UI thread, then redraws the tree.
+    /// Reads the worktrees and submodules of `repos` off the UI thread, then
+    /// redraws the tree.
     fn load_worktrees(&mut self, repos: Vec<PathBuf>, cx: &mut Context<Self>) {
         if repos.is_empty() {
             return;
         }
-        let task = cx.background_spawn(async move {
-            repos
-                .into_iter()
-                .map(|path| {
-                    let list = repo::worktrees(&path).unwrap_or_default();
-                    (path, list)
-                })
-                .collect::<Vec<_>>()
-        });
+        let task = cx.background_spawn(async move { read_folders(repos) });
         cx.spawn(async move |this, cx| {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.worktrees.extend(found);
+                this.worktrees.extend(found.worktrees);
+                this.submodules.extend(found.submodules);
                 this.rebuild_tree(cx);
                 this.check_changes(cx);
+                if let Some(path) = this.open_after_load.take() {
+                    this.open_folder(&path, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Selects the work folder at `path` in the list and opens it, unfolding
+    /// the rows above it. A submodule that is not checked out yet is
+    /// initialized first.
+    fn open_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let id = work_folder_id(path);
+        match self.nodes.get(&id).cloned() {
+            Some(Node::WorkFolder { missing: false, .. }) => {
+                self.tree.update(cx, |tree, cx| {
+                    tree.set_selected_item(Some(&TreeItem::new(id.clone(), "")), cx);
+                    if let Some(ix) = tree.index_of(&id) {
+                        tree.scroll_to_item(ix, ScrollStrategy::Center);
+                    }
+                });
+            }
+            Some(Node::WorkFolder {
+                kind: FolderKind::Submodule,
+                parent: Some((parent, name)),
+                ..
+            }) => self.initialize(path.to_path_buf(), parent, name, cx),
+            _ => {
+                self.status = Some(
+                    format!(
+                        "{} is not in the repo list. Clear the filter, or scan the folders again.",
+                        path.display()
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    /// Checks out the submodule `name` of `parent`, then opens it at `path`.
+    fn initialize(&mut self, path: PathBuf, parent: PathBuf, name: String, cx: &mut Context<Self>) {
+        self.status = Some(format!("Initializing {name}…").into());
+        cx.notify();
+        let task = cx
+            .background_spawn(async move { submodule::initialize(&parent, &name).map(|()| name) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.status = Some(
+                    match result {
+                        Ok(name) => {
+                            this.open_after_load = Some(path);
+                            format!("Initialized {name}")
+                        }
+                        Err(err) => format!("{err:#}"),
+                    }
+                    .into(),
+                );
+                let repos = all_repos(&this.library);
+                this.load_worktrees(repos, cx);
+                this.refresh_selected(cx);
             });
         })
         .detach();
@@ -183,6 +260,14 @@ impl GritApp {
                 .flatten()
                 .filter(|w| !w.is_main && !w.missing)
                 .map(|w| w.path.clone()),
+        );
+        folders.extend(
+            self.submodules
+                .values()
+                .flatten()
+                .flat_map(Submodule::flatten)
+                .filter(|m| m.initialized)
+                .map(|m| m.path.clone()),
         );
         let task = cx.background_spawn(async move { status::repos_with_changes(&folders) });
         self._check_changes = Some(cx.spawn(async move |this, cx| {
@@ -280,22 +365,17 @@ impl GritApp {
         let mut library = self.library.clone();
         let task = cx.background_spawn(async move {
             let errors = library.rescan();
-            let worktrees: Vec<_> = all_repos(&library)
-                .into_iter()
-                .map(|path| {
-                    let list = repo::worktrees(&path).unwrap_or_default();
-                    (path, list)
-                })
-                .collect();
-            (library, errors, worktrees)
+            let found = read_folders(all_repos(&library));
+            (library, errors, found)
         });
         cx.spawn(async move |this, cx| {
-            let (library, errors, worktrees) = task.await;
+            let (library, errors, found) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.rescanning = false;
                 let repos = all_repos(&library).len();
                 this.library = library;
-                this.worktrees = worktrees.into_iter().collect();
+                this.worktrees = found.worktrees.into_iter().collect();
+                this.submodules = found.submodules.into_iter().collect();
                 let mut messages = vec![format!(
                     "{repos} repo{} tracked",
                     if repos == 1 { "" } else { "s" }
@@ -313,8 +393,8 @@ impl GritApp {
         .detach();
     }
 
-    fn save_settings(&mut self) {
-        if let Err(err) = self.settings.save(&self.settings_file) {
+    fn save_settings(&mut self, cx: &mut App, change: impl FnOnce(&mut Settings)) {
+        if let Err(err) = prefs::update(cx, change) {
             self.status = Some(format!("Cannot save the settings: {err:#}").into());
         }
     }
@@ -326,9 +406,8 @@ impl GritApp {
         } else {
             ThemeChoice::Dark
         };
-        self.settings.theme = choice;
         zoom::set_theme(choice, window, cx);
-        self.save_settings();
+        self.save_settings(cx, |s| s.theme = choice);
         cx.notify();
     }
 
@@ -347,7 +426,7 @@ impl GritApp {
         if !(keys.modifiers.control || keys.modifiers.platform) || keys.modifiers.alt {
             return;
         }
-        let scale = self.settings.ui_scale;
+        let scale = prefs::get(cx).ui_scale;
         let next = match keys.key.as_str() {
             "=" | "+" => scale + SCALE_STEP,
             "-" => scale - SCALE_STEP,
@@ -358,9 +437,8 @@ impl GritApp {
         zoom::set_scale(next, cx);
         let next = zoom::scale();
         if next != scale {
-            self.settings.ui_scale = next;
             self.status = Some(format!("Zoom {:.0}%", next * 100.).into());
-            self.save_settings();
+            self.save_settings(cx, |s| s.ui_scale = next);
         }
         cx.notify();
     }
@@ -389,6 +467,7 @@ impl GritApp {
             path,
             branch,
             missing: false,
+            parent,
             ..
         }) = self.nodes.get(id).cloned()
         else {
@@ -399,12 +478,24 @@ impl GritApp {
                 // Back to a repo opened before: its view is ready, its status may be old.
                 Some(view) => view.update(cx, |view, cx| view.refresh(cx)),
                 None => {
-                    let view = cx.new(|cx| RepoView::new(path.clone(), branch, cx));
+                    let view = cx.new(|cx| {
+                        let mut view = RepoView::new(path.clone(), branch, cx);
+                        if let Some((parent, name)) = parent {
+                            view.set_parent(parent, name);
+                        }
+                        view
+                    });
                     let key = path.clone();
                     self._subscriptions
                         .push(cx.observe(&view, move |this, view, cx| {
                             this.on_view_changed(&key, &view, cx)
                         }));
+                    self._subscriptions.push(cx.subscribe(
+                        &view,
+                        |this, _, event: &RepoViewEvent, cx| match event {
+                            RepoViewEvent::Open(path) => this.open_folder(path, cx),
+                        },
+                    ));
                     self.views.insert(path.clone(), view);
                 }
             }
@@ -578,8 +669,9 @@ impl GritApp {
         )
     }
 
-    /// A repo row. Its linked worktrees sit under it. With a filter, a repo
-    /// shows when its name or one of its worktrees' names matches.
+    /// A repo row. Its linked worktrees sit under it, then its submodules;
+    /// each worktree has its own submodules under it. With a filter, a row
+    /// shows when its name or a name under it matches.
     fn repo_item(
         &self,
         path: &Path,
@@ -595,38 +687,86 @@ impl GritApp {
             Node::WorkFolder {
                 path: path.to_path_buf(),
                 branch: main.and_then(|w| w.branch.clone()),
-                linked: false,
+                kind: FolderKind::Main,
                 missing: !path.is_dir(),
+                parent: None,
             },
         );
-        let linked: Vec<TreeItem> = list
+        let mut children: Vec<TreeItem> = list
             .into_iter()
             .flatten()
-            .filter(|w| !w.is_main && (keep_all || self.matches(&w.name)))
-            .map(|w| {
+            .filter(|w| !w.is_main)
+            .filter_map(|w| {
+                let keep = keep_all || self.matches(&w.name);
+                let modules = self.submodule_items(&w.path, None, keep, nodes);
+                if !keep && modules.is_empty() {
+                    return None;
+                }
                 let child_id = work_folder_id(&w.path);
                 nodes.insert(
                     child_id.clone(),
                     Node::WorkFolder {
                         path: w.path.clone(),
                         branch: w.branch.clone(),
-                        linked: true,
+                        kind: FolderKind::Linked,
                         missing: w.missing,
+                        parent: None,
                     },
                 );
-                TreeItem::new(child_id, w.name.clone())
+                Some(self.folder_item(child_id, w.name.clone(), modules))
             })
             .collect();
-        if !keep_all && linked.is_empty() {
+        children.extend(self.submodule_items(path, None, keep_all, nodes));
+        if !keep_all && children.is_empty() {
             return None;
         }
-        let item = TreeItem::new(id.clone(), folder_name(path));
-        Some(if linked.is_empty() {
+        Some(self.folder_item(id, folder_name(path), children))
+    }
+
+    /// A row with `children` under it, unfolded unless the user folded it.
+    fn folder_item(&self, id: SharedString, label: String, children: Vec<TreeItem>) -> TreeItem {
+        let item = TreeItem::new(id.clone(), label);
+        if children.is_empty() {
             item
         } else {
             let expanded = self.is_open(&id);
-            item.children(linked).expanded(expanded)
-        })
+            item.children(children).expanded(expanded)
+        }
+    }
+
+    /// Rows for the submodules of the work folder `folder`, each with the
+    /// submodules inside it. `list` is given for those inside a submodule.
+    fn submodule_items(
+        &self,
+        folder: &Path,
+        list: Option<&[Submodule]>,
+        keep_all: bool,
+        nodes: &mut HashMap<SharedString, Node>,
+    ) -> Vec<TreeItem> {
+        let list = list
+            .or_else(|| self.submodules.get(folder).map(Vec::as_slice))
+            .unwrap_or_default();
+        list.iter()
+            .filter_map(|module| {
+                let keep = keep_all || self.matches(&module.name);
+                let inner = self.submodule_items(&module.path, Some(&module.children), keep, nodes);
+                if !keep && inner.is_empty() {
+                    return None;
+                }
+                let id = work_folder_id(&module.path);
+                nodes.insert(
+                    id.clone(),
+                    Node::WorkFolder {
+                        path: module.path.clone(),
+                        branch: None,
+                        kind: FolderKind::Submodule,
+                        missing: !module.initialized,
+                        parent: Some((folder.to_path_buf(), module.name.clone())),
+                    },
+                );
+                Some(self.folder_item(id, module.name.clone(), inner))
+            })
+            .collect()
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -680,30 +820,38 @@ impl GritApp {
         }
 
         let nodes = self.nodes.clone();
+        let menu_nodes = self.nodes.clone();
         let app = cx.entity().downgrade();
+        let menu_app = app.clone();
         let open_id = self.selected.as_deref().map(work_folder_id);
         let changed = self.changed.clone();
         let rows = tree(&self.tree, move |ix, entry, _selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
             let item = entry.item();
             let theme = cx.theme();
-            // Like Fork: a solid yellow folder, a book for a repo, and a
-            // branch in the accent colour for a linked worktree.
-            let (icon, color, dim, dirty) = match nodes.get(&item.id) {
+            // Like Fork: a solid yellow folder, a book for a repo, a branch
+            // in the accent colour for a linked worktree, a package for a
+            // submodule.
+            let (icon, color, dim, dirty, kind) = match nodes.get(&item.id) {
                 Some(Node::WorkFolder {
                     path,
-                    linked,
+                    kind,
                     missing,
                     ..
                 }) => {
-                    let (icon, color) = if *linked {
-                        ("icons/git-branch.svg", theme.info)
-                    } else {
-                        ("icons/book-marked.svg", theme.muted_foreground)
+                    let (icon, color) = match kind {
+                        FolderKind::Main => ("icons/book-marked.svg", theme.muted_foreground),
+                        FolderKind::Linked => ("icons/git-branch.svg", theme.info),
+                        FolderKind::Submodule => ("icons/package.svg", theme.muted_foreground),
                     };
-                    (icon, color, *missing, changed.contains(path))
+                    (icon, color, *missing, changed.contains(path), Some(*kind))
                 }
-                _ => ("icons/folder-solid.svg", folder_color(), false, false),
+                _ => ("icons/folder-solid.svg", folder_color(), false, false, None),
+            };
+            let why_dim = if kind == Some(FolderKind::Submodule) {
+                "not initialized"
+            } else {
+                "missing"
             };
             // A `*` after the name: the work folder has local changes.
             let label: SharedString = if dirty {
@@ -744,10 +892,24 @@ impl GritApp {
                                 })
                                 .child(label),
                         )
-                        .when(dim, |el| el.child(div().text_xs().child("missing"))),
+                        .when(dim, |el| el.child(div().text_xs().child(why_dim))),
                 )
         })
         .context_menu(move |_ix, entry, menu, _window, cx| {
+            if let Some(Node::WorkFolder {
+                path,
+                missing: true,
+                parent: Some((parent, name)),
+                ..
+            }) = menu_nodes.get(&entry.item().id)
+            {
+                let (path, parent, name) = (path.clone(), parent.clone(), name.clone());
+                let app = menu_app.clone();
+                return menu.item(PopupMenuItem::new("Initialize").on_click(move |_, _, cx| {
+                    let (path, parent, name) = (path.clone(), parent.clone(), name.clone());
+                    let _ = app.update(cx, |app, cx| app.initialize(path, parent, name, cx));
+                }));
+            }
             // Only top-level rows can be removed; a repo inside a group goes with its group.
             if entry.depth() != 0 {
                 return menu;
@@ -817,9 +979,10 @@ impl Render for GritApp {
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("main")
+                        .on_resize(prefs::remember(&[("sidebar", 0)]))
                         .child(
                             resizable_panel()
-                                .size(px(300.))
+                                .size(prefs::panel_size("sidebar", 300., cx))
                                 .size_range(px(180.)..px(600.))
                                 .bg(theme.sidebar)
                                 .child(sidebar),
@@ -854,6 +1017,28 @@ impl Render for GritApp {
 /// The folder icon's yellow, as in Explorer and Fork.
 fn folder_color() -> Hsla {
     hsla(42. / 360., 0.92, 0.62, 1.)
+}
+
+/// Reads the worktrees of `repos`, and the submodules of each work folder.
+/// Slow on many repos, so it runs off the UI thread.
+fn read_folders(repos: Vec<PathBuf>) -> Folders {
+    let mut found = Folders::default();
+    for path in repos {
+        let list = repo::worktrees(&path).unwrap_or_default();
+        let folders = std::iter::once(path.clone()).chain(
+            list.iter()
+                .filter(|w| !w.is_main && !w.missing)
+                .map(|w| w.path.clone()),
+        );
+        for folder in folders {
+            if folder.is_dir() {
+                let modules = submodule::submodules(&folder).unwrap_or_default();
+                found.submodules.push((folder, modules));
+            }
+        }
+        found.worktrees.push((path, list));
+    }
+    found
 }
 
 /// Every repo in the library, on its own or in a group.

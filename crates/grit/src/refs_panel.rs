@@ -37,6 +37,8 @@ pub enum RefsEvent {
         name: String,
         on_remote: bool,
     },
+    /// Open the submodule at this path in the work folder.
+    OpenSubmodule(String),
 }
 
 #[derive(Clone)]
@@ -63,7 +65,10 @@ enum Node {
     Stash {
         target: ObjectId,
     },
-    Submodule,
+    Submodule {
+        /// Its path in the work folder, as in `.gitmodules`.
+        path: String,
+    },
 }
 
 impl Node {
@@ -345,7 +350,12 @@ impl RefsPanel {
             .filter(|m| matches(&m.name) || matches(&m.path))
             .map(|m| {
                 let id: SharedString = format!("m:{}", m.name).into();
-                nodes.insert(id.clone(), Node::Submodule);
+                nodes.insert(
+                    id.clone(),
+                    Node::Submodule {
+                        path: m.path.clone(),
+                    },
+                );
                 if self.changed_submodules.contains(&m.path) {
                     TreeItem::new(id, format!("{}*", m.path))
                 } else {
@@ -562,23 +572,32 @@ impl Render for RefsPanel {
                     Some(Node::Stash { .. }) => {
                         (icon("icons/archive.svg", theme.muted_foreground), false)
                     }
-                    Some(Node::Submodule) => {
+                    Some(Node::Submodule { .. }) => {
                         (icon("icons/package.svg", theme.muted_foreground), false)
                     }
                     None => (None, false),
                 };
                 let indent = upx(6. + 14. * entry.depth() as f32);
-                // Double-click checks out a branch. The tree selects on the
-                // same click, which shows the branch's commit first.
+                // Double-click checks out a branch, or opens a submodule. The
+                // tree selects on the same click, which shows a branch's
+                // commit first.
                 let checkout = node.and_then(checkout_event);
+                let submodule = match node {
+                    Some(Node::Submodule { path }) => Some(path.clone()),
+                    _ => None,
+                };
                 let panel = panel.clone();
                 ListItem::new(ix)
                     .pl(indent)
                     .on_click(move |event, _, cx| {
-                        if event.click_count() == 2
-                            && let Some(request) = checkout.clone()
-                        {
+                        if event.click_count() != 2 {
+                            return;
+                        }
+                        if let Some(request) = checkout.clone() {
                             let _ = panel.update(cx, |_, cx| cx.emit(request.into_event()));
+                        } else if let Some(path) = submodule.clone() {
+                            let _ =
+                                panel.update(cx, |_, cx| cx.emit(RefsEvent::OpenSubmodule(path)));
                         }
                     })
                     .child(
@@ -674,6 +693,13 @@ impl Render for RefsPanel {
                                 )),
                             None => menu,
                         }
+                    }
+                    Node::Submodule { path } => {
+                        let p = path.clone();
+                        menu.item(item(
+                            format!("Open {path}"),
+                            Rc::new(move || RefsEvent::OpenSubmodule(p.clone())),
+                        ))
                     }
                     _ => menu,
                 }

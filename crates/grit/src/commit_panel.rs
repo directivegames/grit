@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::nav;
+use crate::prefs;
 use crate::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
 
@@ -238,9 +239,10 @@ impl Render for CommitPanel {
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("commit-split")
+                        .on_resize(prefs::remember(&[("commit_files", 0)]))
                         .child(
                             resizable_panel()
-                                .size(px(320.))
+                                .size(prefs::panel_size("commit_files", 320., cx))
                                 .size_range(px(160.)..px(800.))
                                 .child(
                                     v_flex()

@@ -10,6 +10,7 @@ pub mod repo;
 pub mod scan;
 pub mod settings;
 pub mod status;
+pub mod submodule;
 pub mod update;
 
 /// Commit and blob ids, so the app does not depend on gix directly.

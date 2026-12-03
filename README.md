@@ -4,7 +4,7 @@
 
 A fast desktop git client for people who work in many repos and worktrees at once.
 
-grit keeps all your repos, and each repo's worktrees, in a list on the left. The repo you pick opens on the right. Switching repos is one click, and the list stays where it was. It stays fast on large repos with Git LFS, submodules and worktrees.
+grit keeps all your repos, and each repo's worktrees and submodules, in a list on the left. The repo you pick opens on the right. Switching repos is one click, and the list stays where it was. It stays fast on large repos with Git LFS, submodules and worktrees.
 
 grit runs on Windows and macOS.
 
@@ -44,7 +44,9 @@ You can also pass folders on the command line, and they are added the same way:
 grit D:\code
 ```
 
-A `*` after a repo or worktree's name means it has local changes: files to stage or commit, or untracked files. grit checks every repo when it starts and when you come back to its window.
+Submodules sit under the repo or worktree that holds them, and open like any repo. The header then names the repo that holds the submodule; click that name to go back to it. A submodule that is not checked out yet is greyed out: right-click it and choose **Initialize** to check it out, with any submodules inside it.
+
+A `*` after a repo, worktree or submodule's name means it has local changes: files to stage or commit, or untracked files. grit checks every repo when it starts and when you come back to its window.
 
 Type in the filter box above the list to find a repo or worktree by name. Right-click a top-level row and choose **Remove from grit** to stop tracking it. Nothing on disk is deleted.
 
@@ -59,7 +61,7 @@ The refresh button above the list scans the added folders again and picks up rep
 
 **Branches, tags and more**
 
-- The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders. A `*` after a submodule means it has changes.
+- The left column lists branches, remotes, tags, stashes and submodules. Names with `/` are folded into folders. A `*` after a submodule means it has changes. Double-click a submodule, or right-click it and choose **Open**, to open it. One that is not checked out yet is initialized first.
 - Click a ref to jump to its commit. The filter box searches every section.
 - Double-click a branch to check it out. A remote branch gets a local branch of the same name that tracks it. grit asks before it switches.
 - Right-click a branch to check it out or merge it into the branch you are on.
@@ -91,6 +93,7 @@ grit reads the repo again when you switch back to its window, so changes you mad
 
 - grit follows the system's light or dark mode. The sun and moon button above the repo list picks one for good.
 - Ctrl and plus or minus (⌘ on macOS) make everything bigger or smaller; Ctrl+0 goes back to normal. grit remembers the size.
+- Drag the lines between panels to resize them. grit remembers the sizes, for every repo.
 
 ## Keyboard shortcuts
 
@@ -117,7 +120,7 @@ grit --update
 
 ## Where grit keeps its data
 
-grit remembers your repo list in `library.json`, and your theme and size in `settings.json`, both in one folder:
+grit remembers your repo list in `library.json`, and your theme, size and panel sizes in `settings.json`, both in one folder:
 
 - **Windows:** `%APPDATA%\grit\`
 - **macOS:** `~/Library/Application Support/grit/`

@@ -1,6 +1,8 @@
-//! The user's choices that outlive a run: the colour theme and the UI scale.
+//! The user's choices that outlive a run: the colour theme, the UI scale and
+//! the sizes of the panels.
 //! Saved as `settings.json` next to the repo list.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +30,8 @@ pub struct Settings {
     pub theme: ThemeChoice,
     /// 1.0 is the normal size.
     pub ui_scale: f32,
+    /// Panel sizes in pixels, by panel name, as the user dragged them.
+    pub panels: BTreeMap<String, f32>,
 }
 
 impl Default for Settings {
@@ -35,6 +39,7 @@ impl Default for Settings {
         Self {
             theme: ThemeChoice::System,
             ui_scale: 1.0,
+            panels: BTreeMap::new(),
         }
     }
 }
@@ -91,6 +96,7 @@ mod tests {
         let settings = Settings {
             theme: ThemeChoice::Dark,
             ui_scale: 1.2,
+            panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

@@ -20,10 +20,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::nav;
+use crate::prefs;
 use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::repo::{self, CommitRow, RefKind};
-use grit_core::{branch, remote};
+use grit_core::{branch, remote, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::CommitPanel;
@@ -67,9 +68,19 @@ const CHUNK: usize = 500;
 const MAX_COMMITS: usize = 200_000;
 const ROW_HEIGHT: f32 = 26.;
 
+/// What a repo view asks of the window.
+pub enum RepoViewEvent {
+    /// Open the work folder at this path: a submodule, or the repo holding one.
+    Open(PathBuf),
+}
+
+impl EventEmitter<RepoViewEvent> for RepoView {}
+
 pub struct RepoView {
     path: PathBuf,
     name: SharedString,
+    /// For a submodule: the work folder that holds it, and that folder's name.
+    parent: Option<(PathBuf, SharedString)>,
     branch: Option<SharedString>,
     commits: Vec<CommitRow>,
     /// The widest graph row loaded so far, in lanes.
@@ -117,6 +128,7 @@ impl RepoView {
             panel,
             path,
             name: name.into(),
+            parent: None,
             branch: branch.map(Into::into),
             commits: Vec::new(),
             graph_lanes: 1,
@@ -149,6 +161,17 @@ impl RepoView {
         if let Some(refs) = &self.refs {
             refs.update(cx, |r, cx| r.refresh(cx));
         }
+    }
+
+    /// Makes this the view of submodule `name` (its path in `parent`): the
+    /// header names it so and links back to `parent`.
+    pub fn set_parent(&mut self, parent: PathBuf, name: String) {
+        let parent_name = parent.file_name().map_or_else(
+            || parent.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        self.name = name.into();
+        self.parent = Some((parent, parent_name.into()));
     }
 
     /// Whether the work folder has local changes, once its status is read.
@@ -285,6 +308,9 @@ impl RepoView {
         let view = cx.entity().downgrade();
         match event {
             RefsEvent::Show(id) => self.jump(*id, cx),
+            RefsEvent::OpenSubmodule(name) => {
+                cx.emit(RepoViewEvent::Open(submodule::folder_of(&self.path, name)));
+            }
             RefsEvent::Checkout { remote, branch } => {
                 let (title, body) = match remote {
                     None => (
@@ -783,6 +809,23 @@ impl RepoView {
             .py_2()
             .border_b_1()
             .border_color(theme.border)
+            .when_some(self.parent.clone(), |el, (path, name)| {
+                el.child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            Button::new("parent")
+                                .label(name)
+                                .ghost()
+                                .small()
+                                .tooltip("Open the repo that holds this submodule")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(RepoViewEvent::Open(path.clone()));
+                                })),
+                        )
+                        .child(div().text_color(theme.muted_foreground).child("›")),
+                )
+            })
             .child(
                 div()
                     .text_lg()
@@ -1052,9 +1095,10 @@ impl Render for RepoView {
             Pane::Local => self.render_local_pane(cx),
         };
         let middle = v_resizable("repo-split")
+            .on_resize(prefs::remember(&[("history", 0)]))
             .child(
                 resizable_panel()
-                    .size(px(380.))
+                    .size(prefs::panel_size("history", 380., cx))
                     .size_range(px(120.)..px(2000.))
                     .child(list),
             )
@@ -1068,25 +1112,27 @@ impl Render for RepoView {
             .clone()
             .map_or_else(|| div().into_any_element(), |c| c.into_any_element());
         let columns = h_resizable("repo-columns")
+            .on_resize(prefs::remember(&[("refs", 0), ("changes", 2)]))
             .child(
                 resizable_panel()
-                    .size(px(220.))
+                    .size(prefs::panel_size("refs", 220., cx))
                     .size_range(px(160.)..px(600.))
                     .child(refs),
             )
             .child(resizable_panel().child(middle))
             .child(
                 resizable_panel()
-                    .size(px(300.))
+                    .size(prefs::panel_size("changes", 300., cx))
                     .size_range(px(240.)..px(800.))
                     .child(changes),
             );
         let body = match self.terminal.clone().filter(|_| self.show_terminal) {
             Some(terminal) => v_resizable("repo-terminal")
+                .on_resize(prefs::remember(&[("terminal", 1)]))
                 .child(resizable_panel().child(columns))
                 .child(
                     resizable_panel()
-                        .size(px(260.))
+                        .size(prefs::panel_size("terminal", 260., cx))
                         .size_range(px(80.)..px(2000.))
                         .child(terminal),
                 )
