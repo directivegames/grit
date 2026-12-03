@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.6 (2026-12-03)
+
+- Space hides or shows the repo list when you are not typing. The list slides in and out. Showing it gives it the keys; hiding it gives them back to the panel you were in, or else to the open tab's list.
+- Enter stages or unstages the picked files. Space no longer does.
+- The panel with the keys has a tinted header, and its selected row is blue. Selected rows in the other panels are grey.
+
 ## 0.6.5 (2026-12-03)
 
 - grit checks for a new release every 30 minutes while it runs, not only when it starts.
