@@ -4,84 +4,17 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anyhow::bail;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::theme::ThemeRegistry;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use grit_core::skin::{self as core, Fit, Label, Margins, Skin, Slot};
+use grit_core::skin::{self as core, Fit, Label, Margins, Slot};
 
 use crate::zoom::upx;
-
-/// A skin that comes with grit: its `skin.json` and its pictures, by the
-/// names `skin.json` uses.
-struct Builtin {
-    json: &'static str,
-    files: &'static [(&'static str, &'static [u8])],
-}
-
-/// The skins that come with grit.
-const BUILTIN: &[Builtin] = &[Builtin {
-    json: include_str!("../resources/skins/glitter/skin.json"),
-    files: &[
-        (
-            "background.jpg",
-            include_bytes!("../resources/skins/glitter/background.jpg"),
-        ),
-        (
-            "flames.png",
-            include_bytes!("../resources/skins/glitter/flames.png"),
-        ),
-        (
-            "skull.png",
-            include_bytes!("../resources/skins/glitter/skull.png"),
-        ),
-        (
-            "heart.png",
-            include_bytes!("../resources/skins/glitter/heart.png"),
-        ),
-        (
-            "heart-purple.png",
-            include_bytes!("../resources/skins/glitter/heart-purple.png"),
-        ),
-        (
-            "star-outline.png",
-            include_bytes!("../resources/skins/glitter/star-outline.png"),
-        ),
-        (
-            "star-pink.png",
-            include_bytes!("../resources/skins/glitter/star-pink.png"),
-        ),
-        (
-            "star-green.png",
-            include_bytes!("../resources/skins/glitter/star-green.png"),
-        ),
-        (
-            "burst-white.png",
-            include_bytes!("../resources/skins/glitter/burst-white.png"),
-        ),
-        (
-            "burst-pink.png",
-            include_bytes!("../resources/skins/glitter/burst-pink.png"),
-        ),
-        (
-            "checker-wide.png",
-            include_bytes!("../resources/skins/glitter/checker-wide.png"),
-        ),
-        (
-            "checker-tall.png",
-            include_bytes!("../resources/skins/glitter/checker-tall.png"),
-        ),
-        (
-            "sparkle.png",
-            include_bytes!("../resources/skins/glitter/sparkle.png"),
-        ),
-    ],
-}];
 
 /// The panels a skin frames.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,6 +45,8 @@ impl Part {
 }
 
 struct Look {
+    /// The folder the skin was read from.
+    folder: PathBuf,
     background: Option<Back>,
     heading_font: Option<SharedString>,
     frames: HashMap<String, core::Frame>,
@@ -143,26 +78,16 @@ struct Skins(HashMap<SharedString, Rc<Look>>);
 
 impl Global for Skins {}
 
-/// Loads grit's own skins and the ones in the `skins` folder next to the
-/// repo list. Returns messages for skins that did not load or have problems.
+/// Loads the skins in the `skins` folder next to the repo list. Returns
+/// messages for skins that did not load or have problems.
 pub fn load(library_file: &Path, cx: &mut App) -> Vec<String> {
-    let (mut skins, mut messages) = core::load_all(&core::skins_dir(library_file));
-    for builtin in BUILTIN {
-        let parsed = Skin::parse(builtin.json, |name| {
-            match builtin.files.iter().find(|(file, _)| *file == name) {
-                Some((_, bytes)) => Ok(bytes.to_vec()),
-                None => bail!("no file {name}"),
-            }
-        });
-        match parsed {
-            // A skin of the user's with the same name wins.
-            Ok(skin) if !skins.iter().any(|s| s.name == skin.name) => skins.push(skin),
-            Ok(_) => {}
-            Err(err) => messages.push(format!("grit's own skin: {err:#}")),
-        }
-    }
+    let (skins, mut messages) = core::load_all(&core::skins_dir(library_file));
     let mut looks = Skins::default();
     for mut skin in skins {
+        // Every skin from `load_all` was read from a folder.
+        let Some(folder) = skin.folder.take() else {
+            continue;
+        };
         messages.extend(
             skin.warnings
                 .iter()
@@ -212,6 +137,7 @@ pub fn load(library_file: &Path, cx: &mut App) -> Vec<String> {
             })
             .collect();
         let look = Look {
+            folder,
             background,
             heading_font: skin.heading_font.map(Into::into),
             frames: skin.frames.into_iter().collect(),
@@ -229,6 +155,12 @@ pub fn load(library_file: &Path, cx: &mut App) -> Vec<String> {
 pub fn is_skin(name: &str, cx: &App) -> bool {
     cx.try_global::<Skins>()
         .is_some_and(|skins| skins.0.contains_key(name))
+}
+
+/// The folder the skin `name` was read from.
+pub fn folder(name: &str, cx: &App) -> Option<PathBuf> {
+    let skins = cx.try_global::<Skins>()?;
+    Some(skins.0.get(name)?.folder.clone())
 }
 
 fn active(cx: &App) -> Option<Rc<Look>> {
@@ -343,9 +275,12 @@ pub fn decorations(
         .iter()
         .filter(|st| st.above == above)
         .map(|st| {
+            // The box's own shape, or the image takes the picture's shape
+            // and layout stretches the box to it, drawing past the box.
             let picture = img(st.image.clone())
                 .w(upx(st.width))
                 .h(upx(st.height))
+                .aspect_ratio(st.width / st.height)
                 .object_fit(ObjectFit::Contain);
             place(st.slot, st.x, st.y, picture.into_any_element())
         })
@@ -494,30 +429,4 @@ fn hsla_of(c: core::Color) -> Hsla {
         a: c.a,
     }
     .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::BUILTIN;
-    use anyhow::bail;
-    use grit_core::skin::Skin;
-
-    #[test]
-    fn built_in_skins_load_without_problems() {
-        for builtin in BUILTIN {
-            let skin = Skin::parse(builtin.json, |name| {
-                match builtin.files.iter().find(|(file, _)| *file == name) {
-                    Some((_, bytes)) => Ok(bytes.to_vec()),
-                    None => bail!("no file {name}"),
-                }
-            })
-            .unwrap();
-            assert!(
-                skin.warnings.is_empty(),
-                "{}: {:?}",
-                skin.name,
-                skin.warnings
-            );
-        }
-    }
 }

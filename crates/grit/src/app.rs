@@ -1471,7 +1471,7 @@ fn all_repos(library: &Library) -> Vec<PathBuf> {
 }
 
 /// The menu item that opens a folder in the system's file manager.
-const REVEAL: &str = if cfg!(target_os = "macos") {
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
 } else {
     "Show in Explorer"

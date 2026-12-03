@@ -2,7 +2,7 @@
 
 A skin changes how grit looks: colours, a picture behind the panels, frames around them, fonts, stickers and lines of text. It cannot change what grit does or where things are.
 
-grit comes with one skin, **Glitter**. Pick it from the palette button above the repo list, under **Skins**. Pick any other theme to turn it off.
+grit comes with no skins; you add them to a folder. Pick one from the palette button above the repo list, under **Skins**. Pick any other theme to turn it off.
 
 ## Where skins go
 
@@ -11,7 +11,9 @@ Each skin is a folder with a `skin.json` in it, inside the `skins` folder next t
 - Windows: `%APPDATA%\grit\skins\<name>\skin.json`
 - macOS: `~/Library/Application Support/grit/skins/<name>/skin.json`
 
-grit reads skins when it starts. A skin with the same name as the built-in one replaces it, so you can copy Glitter's folder from `crates/grit/resources/skins/glitter` and change it. If a skin has a mistake, grit says what it is in the status bar and leaves that skin out.
+Right-click a skin in the theme list and choose **Show in Explorer** (Finder on macOS) to open its folder.
+
+grit reads skins when it starts, so restart it after adding or changing one. If a skin has a mistake, grit says what it is in the status bar and leaves that skin out.
 
 Pictures and fonts are named by their path inside the skin's folder. They cannot come from outside it.
 

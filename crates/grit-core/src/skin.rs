@@ -55,6 +55,8 @@ pub struct Skin {
     /// Problems that do not stop the skin from loading, such as text that
     /// is hard to read on a frame.
     pub warnings: Vec<String>,
+    /// The folder it was read from; `None` for one made by `Skin::parse`.
+    pub folder: Option<PathBuf>,
 }
 
 /// What fills the window behind the panels.
@@ -313,8 +315,10 @@ impl Skin {
         let file = dir.join("skin.json");
         let text =
             fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
-        Self::parse(&text, |name| read_inside(dir, name))
-            .with_context(|| format!("bad skin {}", file.display()))
+        let mut skin = Self::parse(&text, |name| read_inside(dir, name))
+            .with_context(|| format!("bad skin {}", file.display()))?;
+        skin.folder = Some(dir.to_path_buf());
+        Ok(skin)
     }
 
     /// Reads a skin from the text of its `skin.json`, getting the files it
@@ -413,6 +417,7 @@ impl Skin {
             stickers,
             texts,
             warnings: Vec::new(),
+            folder: None,
         };
         skin.warnings = skin.readability();
         Ok(skin)
@@ -781,6 +786,7 @@ mod tests {
         let (skins, errors) = load_all(&tmp.path().join("skins"));
         assert_eq!(skins.len(), 1);
         assert_eq!(skins[0].name, "Mine");
+        assert_eq!(skins[0].folder.as_deref(), Some(dir.as_path()));
         assert_eq!(errors.len(), 1);
     }
 

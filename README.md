@@ -34,7 +34,7 @@ A `*` after a name means the repo has local changes. The refresh button above th
 - **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 - **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
-- **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Pick **Glitter** under Skins in the theme list, or make your own: see [docs/skins.md](docs/skins.md).
+- **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.
 
 grit asks before anything that is hard to undo, including pushes.
 
