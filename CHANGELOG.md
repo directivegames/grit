@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.1 (2026-12-03)
+
+- Skins: a skin adds a background picture, glowing frames around the panels, stickers and lines of text that show the open repo's branch, commits, pulls and local changes. Pick Glitter under Skins in the theme list. Pick any other theme to turn it off.
+- Make your own skin as a folder with a `skin.json` in the `skins` folder next to grit's repo list. See docs/skins.md for the format. Mistakes in a skin show in the status bar.
+
 ## 0.6.0 (2026-12-03)
 
 - Pinned repos: right-click a repo or folder and choose Pin. The repo list has two tabs, Repositories and Pinned, and grit remembers which one was open. Pinned rows show a pin on the Repositories tab. Delete on the Pinned tab unpins.
