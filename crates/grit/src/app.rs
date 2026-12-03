@@ -1226,8 +1226,9 @@ impl GritApp {
             // Room between the buttons and the filter box under them.
             .pb_1()
             .gap_1()
-            // Only as wide as its tabs, so its line ends with them.
-            .child(div().flex_none().child(tabs))
+            // Only as wide as its tabs, so its line ends with them. On a
+            // sidebar too narrow for both, the tabs are cut, not the buttons.
+            .child(div().flex_initial().min_w_0().overflow_hidden().child(tabs))
             .child(div().flex_1())
             .child(
                 Button::new("rescan")
@@ -1585,7 +1586,8 @@ impl Render for GritApp {
                             resizable_panel()
                                 .size(prefs::panel_size("sidebar", 300., cx))
                                 .fixed()
-                                .size_range(px(180.)..px(600.))
+                                // Wide enough for the tabs and buttons at the top.
+                                .size_range(upx(250.)..px(600.).max(upx(300.)))
                                 .bg(theme.sidebar)
                                 .child(skin::frame(Part::Sidebar, sidebar, cx)),
                         )
