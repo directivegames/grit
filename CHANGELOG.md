@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.8 (2026-12-04)
+
+- grit checks for a new release every 5 minutes while it runs.
+- The repo list's header tint covers only the tabs and buttons, with room before the filter box, and the row is no taller at the bottom than at the top.
+
 ## 0.6.7 (2026-12-03)
 
 - Local changes shows each file's whole path, such as `crates/grit/src/app.rs`. A path too long for the row loses its start, so the file name stays in view.
