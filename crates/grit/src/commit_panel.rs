@@ -16,7 +16,7 @@ use crate::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
 use grit_core::preview;
 
-use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row, tint_header};
+use crate::diff_view::{DiffView, PathLayout, PreviewFile, diff_title, file_row, tint_header};
 use crate::file_menu::file_items;
 
 pub enum CommitPanelEvent {
@@ -241,6 +241,7 @@ impl CommitPanel {
                     file.kind.letter(),
                     color,
                     &file.path,
+                    PathLayout::NameFirst,
                     self.selected_file == Some(ix),
                     focused,
                     &theme,

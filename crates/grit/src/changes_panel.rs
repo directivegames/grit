@@ -20,7 +20,7 @@ use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::confirm::{Question, confirm, describe_files};
-use crate::diff_view::{DiffView, PreviewFile, diff_title, file_row, tint_header};
+use crate::diff_view::{DiffView, PathLayout, PreviewFile, diff_title, file_row, tint_header};
 use crate::file_menu::file_items;
 use crate::nav;
 use crate::zoom::upx;
@@ -552,6 +552,7 @@ impl ChangesPanel {
                     entry.state.letter(),
                     color,
                     &entry.path,
+                    PathLayout::Whole,
                     picked,
                     focused,
                     &theme,

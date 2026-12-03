@@ -629,18 +629,30 @@ pub fn open_file(repo: PathBuf, versions: Versions, cx: &mut App) {
     .detach();
 }
 
-/// A file list row: a coloured state letter, the file name, then its folder in grey.
+/// How a [`file_row`] shows the file's path.
+#[derive(Clone, Copy, PartialEq)]
+pub enum PathLayout {
+    /// The file name, then its folder in grey.
+    NameFirst,
+    /// The whole path as it reads. A path too long for the row loses its
+    /// start, so the name shows.
+    Whole,
+}
+
+/// A file list row: a coloured state letter, then the path in `layout`.
+#[allow(clippy::too_many_arguments)]
 pub fn file_row(
     id: impl Into<ElementId>,
     letter: &'static str,
     color: Hsla,
     path: &str,
+    layout: PathLayout,
     selected: bool,
     focused: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
     let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
-    h_flex()
+    let row = h_flex()
         .id(id)
         .w_full()
         .h(upx(FILE_ROW_HEIGHT))
@@ -657,16 +669,25 @@ pub fn file_row(
                 .font_weight(FontWeight::BOLD)
                 .text_color(color)
                 .child(letter),
-        )
-        .child(div().flex_none().child(name.to_string()))
-        .child(
+        );
+    match layout {
+        PathLayout::NameFirst => row.child(div().flex_none().child(name.to_string())).child(
             div()
                 .min_w_0()
                 .truncate()
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .child(dir.to_string()),
-        )
+        ),
+        PathLayout::Whole => row.child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .child(path.to_string()),
+        ),
+    }
 }
 
 /// A selected row: blue in the list that has the keys, grey elsewhere, as
