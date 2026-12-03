@@ -11,6 +11,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -70,6 +71,13 @@ pub struct GritApp {
     /// Submodules per work folder, filled with the worktrees.
     submodules: HashMap<PathBuf, Vec<Submodule>>,
     tree: Entity<TreeState>,
+    /// The tree shows only the pinned repos and folders.
+    pinned_tab: bool,
+    /// The left pane and everything in it, to tell whether Ctrl+1 and
+    /// Ctrl+2 switch its tabs or the repo view's.
+    sidebar_focus: FocusHandle,
+    /// Rows on the Repositories tab that are pinned, to mark them.
+    pinned_rows: Rc<HashSet<SharedString>>,
     /// Tree row id → what the row stands for. Rebuilt with the tree.
     nodes: Rc<HashMap<SharedString, Node>>,
     /// Rows the user folded. Everything else starts unfolded.
@@ -162,6 +170,9 @@ impl GritApp {
             worktrees: HashMap::new(),
             submodules: HashMap::new(),
             tree,
+            pinned_tab: settings.pinned_tab,
+            sidebar_focus: cx.focus_handle(),
+            pinned_rows: Rc::default(),
             nodes: Rc::default(),
             collapsed: HashSet::new(),
             filter,
@@ -388,23 +399,31 @@ impl GritApp {
         cx.notify();
         let mut library = self.library.clone();
         let task = cx.background_spawn(async move {
-            let errors = library.rescan();
+            let dropped = library.rescan();
             let found = read_folders(all_repos(&library));
-            (library, errors, found)
+            (library, dropped, found)
         });
         cx.spawn(async move |this, cx| {
-            let (library, errors, found) = task.await;
+            let (library, dropped, found) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.rescanning = false;
                 let repos = all_repos(&library).len();
+                let before = all_repos(&this.library);
                 this.library = library;
+                this.close_gone(before);
                 this.worktrees = found.worktrees.into_iter().collect();
                 this.submodules = found.submodules.into_iter().collect();
                 let mut messages = vec![format!(
                     "{repos} repo{} tracked",
                     if repos == 1 { "" } else { "s" }
                 )];
-                messages.extend(errors);
+                if !dropped.is_empty() {
+                    let names: Vec<String> = dropped.iter().map(|p| folder_name(p)).collect();
+                    messages.push(format!(
+                        "Took off {}: no longer a repo or folder of repos",
+                        names.join(", ")
+                    ));
+                }
                 if let Err(err) = this.library.save(&this.library_file) {
                     messages.push(format!("Cannot save the repo list: {err:#}"));
                 }
@@ -467,7 +486,10 @@ impl GritApp {
             _ => None,
         };
         if let Some(page) = page {
-            if let Some(view) = self.selected.as_ref().and_then(|p| self.views.get(p)) {
+            if self.sidebar_focus.contains_focused(window, cx) {
+                cx.stop_propagation();
+                self.show_tab(matches!(page, Page::Commits), window, cx);
+            } else if let Some(view) = self.selected.as_ref().and_then(|p| self.views.get(p)) {
                 cx.stop_propagation();
                 view.update(cx, |view, cx| view.show_page(page, window, cx));
             }
@@ -532,8 +554,13 @@ impl GritApp {
         } else {
             self.status = Some(format!("Removed {} from the list", folder_name(path)).into());
         }
-        // Close what was open from the removed repos: the repo itself, a
-        // submodule inside it, or one of its worktrees.
+        self.close_gone(before);
+        self.rebuild_tree(cx);
+    }
+
+    /// Closes what was open from repos in `before` that are no longer on the
+    /// list: the repo itself, a submodule inside it, or one of its worktrees.
+    fn close_gone(&mut self, before: Vec<PathBuf>) {
         let after = all_repos(&self.library);
         let gone: Vec<PathBuf> = before.into_iter().filter(|r| !after.contains(r)).collect();
         let worktrees = &self.worktrees;
@@ -549,7 +576,6 @@ impl GritApp {
         if self.selected.as_ref().is_some_and(went) {
             self.selected = None;
         }
-        self.rebuild_tree(cx);
     }
 
     /// Follows the tree's selection, from a click or the arrow keys.
@@ -576,7 +602,7 @@ impl GritApp {
         if self.selected.as_ref() != Some(&path) || !self.views.contains_key(&path) {
             match self.views.get(&path) {
                 // Back to a repo opened before: its view is ready, its status may be old.
-                Some(view) => view.update(cx, |view, cx| view.refresh(cx)),
+                Some(view) => view.update(cx, |view, cx| view.catch_up(cx)),
                 None => {
                     let view = cx.new(|cx| {
                         let mut view = RepoView::new(path.clone(), branch, cx);
@@ -615,7 +641,7 @@ impl GritApp {
 
     fn refresh_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = self.selected.as_ref().and_then(|path| self.views.get(path)) {
-            view.update(cx, |view, cx| view.refresh(cx));
+            view.update(cx, |view, cx| view.catch_up(cx));
         }
     }
 
@@ -648,34 +674,17 @@ impl GritApp {
     /// Builds the left pane from the library and the worktrees read so far.
     fn rebuild_tree(&mut self, cx: &mut Context<Self>) {
         let mut nodes = HashMap::new();
-        let mut groups = Vec::new();
-        let mut repos = Vec::new();
-        for entry in &self.library.entries {
-            match entry {
-                Entry::Group {
-                    name,
-                    path,
-                    repos: members,
-                    ..
-                } => {
-                    if let Some(item) = self.group_item(name, path, members, &mut nodes) {
-                        groups.push((name.to_lowercase(), item));
-                    }
-                }
-                Entry::Repo { path } => {
-                    if let Some(item) = self.repo_item(path, false, &mut nodes) {
-                        repos.push((folder_name(path).to_lowercase(), item));
-                    }
-                }
-            }
-        }
-        groups.sort_by(|a, b| a.0.cmp(&b.0));
-        repos.sort_by(|a, b| a.0.cmp(&b.0));
-        let items: Vec<TreeItem> = groups
-            .into_iter()
-            .chain(repos)
-            .map(|(_, item)| item)
+        let items = if self.pinned_tab {
+            self.pinned_items(&mut nodes)
+        } else {
+            self.all_items(&mut nodes)
+        };
+        let pinned_rows = nodes
+            .iter()
+            .filter(|(_, node)| removable(node).is_some_and(|p| self.library.is_pinned(&p)))
+            .map(|(id, _)| id.clone())
             .collect();
+        self.pinned_rows = Rc::new(pinned_rows);
 
         let selected_id = self.selected.as_ref().map(|path| work_folder_id(path));
         self.nodes = Rc::new(nodes);
@@ -686,6 +695,93 @@ impl GritApp {
             }
         });
         cx.notify();
+    }
+
+    /// Every repo: added folders first, then repos added on their own, by name.
+    fn all_items(&self, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {
+        let mut groups = Vec::new();
+        let mut repos = Vec::new();
+        for entry in &self.library.entries {
+            match entry {
+                Entry::Group {
+                    name,
+                    path,
+                    repos: members,
+                    ..
+                } => {
+                    if let Some(item) = self.group_item(name, path, members, nodes) {
+                        groups.push((name.to_lowercase(), item));
+                    }
+                }
+                Entry::Repo { path } => {
+                    if let Some(item) = self.repo_item(path, false, nodes) {
+                        repos.push((folder_name(path).to_lowercase(), item));
+                    }
+                }
+            }
+        }
+        groups.sort_by(|a, b| a.0.cmp(&b.0));
+        repos.sort_by(|a, b| a.0.cmp(&b.0));
+        groups
+            .into_iter()
+            .chain(repos)
+            .map(|(_, item)| item)
+            .collect()
+    }
+
+    /// The pinned repos and folders, in the order they were pinned. A pinned
+    /// folder holds the repos inside it, as on the Repositories tab.
+    fn pinned_items(&self, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {
+        self.library
+            .pinned
+            .iter()
+            .filter_map(|path| {
+                if self.library.contains_repo(path) {
+                    return self.repo_item(path, false, nodes);
+                }
+                let members = self.library.repos_in(path);
+                if members.is_empty() {
+                    return None;
+                }
+                self.group_item(&folder_name(path), path, &members, nodes)
+            })
+            .collect()
+    }
+
+    /// Switches the repo list between every repo and the pinned ones, and
+    /// remembers which.
+    fn show_tab(&mut self, pinned: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned_tab != pinned {
+            self.pinned_tab = pinned;
+            self.save_settings(cx, |s| s.pinned_tab = pinned);
+            self.rebuild_tree(cx);
+        }
+        // Keep the focus in the list, so Ctrl+1 and Ctrl+2 still switch its
+        // tabs. An empty tab has no tree to hold it.
+        if self.nodes.is_empty() {
+            window.focus(&self.sidebar_focus, cx);
+        } else {
+            self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+        }
+    }
+
+    /// Pins or unpins the repo or folder at `path`.
+    fn set_pinned(&mut self, path: &Path, pin: bool, cx: &mut Context<Self>) {
+        let changed = if pin {
+            self.library.pin(path)
+        } else {
+            self.library.unpin(path)
+        };
+        if !changed {
+            return;
+        }
+        let name = folder_name(path);
+        self.status = Some(match self.library.save(&self.library_file) {
+            Err(err) => format!("Cannot save the repo list: {err:#}").into(),
+            Ok(()) if pin => format!("Pinned {name}").into(),
+            Ok(()) => format!("Unpinned {name}").into(),
+        });
+        self.rebuild_tree(cx);
     }
 
     /// Whether a row named `name` passes the filter.
@@ -782,7 +878,7 @@ impl GritApp {
         )
     }
 
-    /// A repo row. Its linked worktrees sit under it, then its submodules;
+    /// A repo row. Its submodules sit under it, then its linked worktrees;
     /// each worktree has its own submodules under it. With a filter, a row
     /// shows when its name or a name under it matches.
     fn repo_item(
@@ -805,31 +901,32 @@ impl GritApp {
                 parent: None,
             },
         );
-        let mut children: Vec<TreeItem> = list
-            .into_iter()
-            .flatten()
-            .filter(|w| !w.is_main)
-            .filter_map(|w| {
-                let keep = keep_all || self.matches(&w.name);
-                let modules = self.submodule_items(&w.path, None, keep, nodes);
-                if !keep && modules.is_empty() {
-                    return None;
-                }
-                let child_id = work_folder_id(&w.path);
-                nodes.insert(
-                    child_id.clone(),
-                    Node::WorkFolder {
-                        path: w.path.clone(),
-                        branch: w.branch.clone(),
-                        kind: FolderKind::Linked,
-                        missing: w.missing,
-                        parent: None,
-                    },
-                );
-                Some(self.folder_item(child_id, w.name.clone(), modules))
-            })
-            .collect();
-        children.extend(self.submodule_items(path, None, keep_all, nodes));
+        // The repo's own submodules first, then its other worktrees.
+        let mut children = self.submodule_items(path, None, keep_all, nodes);
+        children.extend(
+            list.into_iter()
+                .flatten()
+                .filter(|w| !w.is_main)
+                .filter_map(|w| {
+                    let keep = keep_all || self.matches(&w.name);
+                    let modules = self.submodule_items(&w.path, None, keep, nodes);
+                    if !keep && modules.is_empty() {
+                        return None;
+                    }
+                    let child_id = work_folder_id(&w.path);
+                    nodes.insert(
+                        child_id.clone(),
+                        Node::WorkFolder {
+                            path: w.path.clone(),
+                            branch: w.branch.clone(),
+                            kind: FolderKind::Linked,
+                            missing: w.missing,
+                            parent: None,
+                        },
+                    );
+                    Some(self.folder_item(child_id, w.name.clone(), modules))
+                }),
+        );
         if !keep_all && children.is_empty() {
             return None;
         }
@@ -885,16 +982,22 @@ impl GritApp {
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let app = cx.entity().downgrade();
         let theme = cx.theme();
+        let tab_app = app.clone();
+        let tabs = TabBar::new("repo-list-tabs")
+            .underline()
+            .small()
+            .selected_index(usize::from(self.pinned_tab))
+            .child(Tab::new().label("Repositories"))
+            .child(Tab::new().label("Pinned"))
+            .on_click(move |ix, window, cx| {
+                let _ = tab_app.update(cx, |app, cx| app.show_tab(*ix == 1, window, cx));
+            });
         let header = h_flex()
             .flex_none()
-            .pl_3()
+            .pl_1()
             .pr_1()
-            .py_1()
             .gap_1()
-            .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.muted_foreground)
-            .child(div().flex_1().child("Repositories"))
+            .child(div().flex_1().min_w_0().child(tabs))
             .child(
                 Button::new("rescan")
                     .icon(Icon::empty().path("icons/rotate-cw.svg"))
@@ -929,9 +1032,17 @@ impl GritApp {
                     )
                     .content(move |_, _, _| picker.clone())
             });
-        if self.library.entries.is_empty() {
+        let empty = if self.library.entries.is_empty() {
+            Some("Drop a repo here, or a folder to add every repo inside it.")
+        } else if self.pinned_tab && self.library.pinned.is_empty() {
+            Some("Right-click a repo or folder and choose Pin to keep it here.")
+        } else {
+            None
+        };
+        if let Some(hint) = empty {
             return v_flex()
                 .size_full()
+                .track_focus(&self.sidebar_focus)
                 .child(header)
                 .child(
                     div()
@@ -939,7 +1050,7 @@ impl GritApp {
                         .p_4()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("Drop a repo here, or a folder to add every repo inside it."),
+                        .child(hint),
                 )
                 .into_any_element();
         }
@@ -950,6 +1061,7 @@ impl GritApp {
         let menu_app = app.clone();
         let open_id = self.selected.as_deref().map(work_folder_id);
         let changed = self.changed.clone();
+        let pinned_rows = (!self.pinned_tab).then(|| self.pinned_rows.clone());
         let rows = tree(&self.tree, move |ix, entry, _selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
             let item = entry.item();
@@ -984,7 +1096,26 @@ impl GritApp {
             } else {
                 item.label.clone()
             };
-            let indent = upx(10. + 14. * entry.depth() as f32);
+            let pinned = pinned_rows
+                .as_ref()
+                .is_some_and(|rows| rows.contains(&item.id));
+            let pin_color = theme.muted_foreground;
+            let indent = upx(6. + 14. * entry.depth() as f32);
+            // A row that folds has a chevron, as in the refs tree.
+            let chevron = if entry.is_folder() {
+                let path = if entry.is_expanded() {
+                    "icons/chevron-down.svg"
+                } else {
+                    "icons/chevron-right.svg"
+                };
+                Icon::empty()
+                    .path(path)
+                    .xsmall()
+                    .text_color(theme.muted_foreground)
+                    .into_any_element()
+            } else {
+                div().flex_none().w(upx(12.)).into_any_element()
+            };
             // The open work folder: an accent bar at the row's edge, its
             // icon and name in the accent colour and bold.
             let color = if selected { theme.blue } else { color };
@@ -1004,9 +1135,10 @@ impl GritApp {
                 .child(
                     h_flex()
                         .w_full()
-                        .gap_2()
+                        .gap_1p5()
                         .text_sm()
                         .when(dim, |el| el.opacity(0.5))
+                        .child(chevron)
                         .child(Icon::empty().path(icon).small().text_color(color))
                         .child(
                             div()
@@ -1017,36 +1149,63 @@ impl GritApp {
                                 })
                                 .child(label),
                         )
-                        .when(dim, |el| el.child(div().text_xs().child(why_dim))),
+                        .when(dim, |el| el.child(div().text_xs().child(why_dim)))
+                        .when(pinned, |el| {
+                            el.child(div().flex_1()).child(
+                                Icon::empty()
+                                    .path("icons/pin.svg")
+                                    .xsmall()
+                                    .text_color(pin_color),
+                            )
+                        }),
                 )
         })
-        .context_menu(move |_ix, entry, menu, _window, cx| {
-            if let Some(Node::WorkFolder {
+        .context_menu(move |_ix, entry, mut menu, _window, cx| {
+            let Some(node) = menu_nodes.get(&entry.item().id) else {
+                return menu;
+            };
+            if let Node::WorkFolder {
                 path,
                 missing: true,
                 parent: Some((parent, name)),
                 ..
-            }) = menu_nodes.get(&entry.item().id)
+            } = node
             {
                 let (path, parent, name) = (path.clone(), parent.clone(), name.clone());
                 let app = menu_app.clone();
-                return menu.item(PopupMenuItem::new("Initialize").on_click(move |_, _, cx| {
+                menu = menu.item(PopupMenuItem::new("Initialize").on_click(move |_, _, cx| {
                     let (path, parent, name) = (path.clone(), parent.clone(), name.clone());
                     let _ = app.update(cx, |app, cx| app.initialize(path, parent, name, cx));
                 }));
             }
-            // Repos and folders come off the list; worktrees and submodules
-            // belong to their repo.
-            let Some(path) = menu_nodes.get(&entry.item().id).and_then(removable) else {
+            let folder = match node {
+                Node::Folder { path } | Node::WorkFolder { path, .. } => path.clone(),
+            };
+            if folder.is_dir() {
+                menu = menu.item(PopupMenuItem::new(REVEAL).on_click(move |_, _, cx| {
+                    cx.open_with_system(&folder);
+                }));
+            }
+            // Repos and folders can be pinned and come off the list;
+            // worktrees and submodules belong to their repo.
+            let Some(path) = removable(node) else {
                 return menu;
             };
+            let pinned = app
+                .upgrade()
+                .is_some_and(|app| app.read(cx).library.is_pinned(&path));
+            let (pin_app, pin_path) = (app.clone(), path.clone());
+            let label = if pinned { "Unpin" } else { "Pin" };
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let _ = pin_app.update(cx, |app, cx| app.set_pinned(&pin_path, !pinned, cx));
+            }));
             let app = app.clone();
-            let _ = cx;
-            menu.item(
-                PopupMenuItem::new("Remove from grit…").on_click(move |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| app.ask_remove(path.clone(), window, cx));
-                }),
-            )
+            menu.separator()
+                .item(
+                    PopupMenuItem::new("Remove from grit…").on_click(move |_, window, cx| {
+                        let _ = app.update(cx, |app, cx| app.ask_remove(path.clone(), window, cx));
+                    }),
+                )
         });
         let filter = crate::nav::filter_keys(div().flex_none().px_2().pb_2(), &self.tree).child(
             Input::new(&self.filter).small().cleanable(true).prefix(
@@ -1058,6 +1217,7 @@ impl GritApp {
         );
         v_flex()
             .size_full()
+            .track_focus(&self.sidebar_focus)
             .child(header)
             .child(filter)
             .child(
@@ -1078,8 +1238,14 @@ impl GritApp {
                     let Some(id) = tree.selected_item().map(|item| item.id.clone()) else {
                         return;
                     };
-                    if let Some(path) = this.nodes.get(&id).and_then(removable) {
-                        cx.stop_propagation();
+                    let Some(path) = this.nodes.get(&id).and_then(removable) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    // On the Pinned tab, Delete unpins; it is easy to pin again.
+                    if this.pinned_tab && this.library.is_pinned(&path) {
+                        this.set_pinned(&path, false, cx);
+                    } else {
                         this.ask_remove(path, window, cx);
                     }
                 }))
@@ -1200,8 +1366,15 @@ fn all_repos(library: &Library) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The folder a row's Remove takes off the list: a repo or a folder of a
-/// group. Worktrees and submodules come and go with their repo.
+/// The menu item that opens a folder in the system's file manager.
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else {
+    "Show in Explorer"
+};
+
+/// The folder a row's Pin and Remove act on: a repo or a folder of a group.
+/// Worktrees and submodules come and go with their repo.
 fn removable(node: &Node) -> Option<PathBuf> {
     match node {
         Node::Folder { path } => Some(path.clone()),

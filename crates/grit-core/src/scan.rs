@@ -35,12 +35,13 @@ pub enum RepoKind {
 
 /// Says whether `dir` is the top of a git work folder, and which kind.
 ///
-/// Returns `None` for folders that are not repos, and for bare repos.
+/// Returns `None` for folders that are not repos, for bare repos, and for a
+/// `.git` folder with no HEAD, such as one left behind half deleted.
 pub fn classify(dir: &Path) -> Option<RepoKind> {
     let dot_git = dir.join(".git");
     let meta = fs::symlink_metadata(&dot_git).ok()?;
     if meta.is_dir() {
-        return Some(RepoKind::Main);
+        return dot_git.join("HEAD").is_file().then_some(RepoKind::Main);
     }
     if !meta.is_file() {
         return None;
@@ -130,6 +131,12 @@ mod tests {
 
     fn mk_repo(dir: &Path) {
         fs::create_dir_all(dir.join(".git/worktrees")).unwrap();
+        fs::write(
+            dir.join(".git/HEAD"),
+            "ref: refs/heads/main
+",
+        )
+        .unwrap();
     }
 
     fn mk_linked(dir: &Path, main: &Path, id: &str) {

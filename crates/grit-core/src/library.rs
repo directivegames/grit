@@ -52,6 +52,9 @@ pub enum Added {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Library {
     pub entries: Vec<Entry>,
+    /// Repos and folders on the Pinned tab, in the order they were pinned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<PathBuf>,
 }
 
 impl Library {
@@ -169,30 +172,50 @@ impl Library {
     }
 
     /// Scans every group's folder again, as if each were dropped again, so
-    /// repos added or removed on disk show up. A group whose folder is gone
-    /// or now holds no repos is left as it was. Returns the scans that failed.
-    pub fn rescan(&mut self) -> Vec<String> {
+    /// repos added or removed on disk show up. Takes off the list a repo that
+    /// is no longer a repo, and a group whose folder is gone or holds no
+    /// repos now, and unpins what no longer shows. Returns what it took off.
+    pub fn rescan(&mut self) -> Vec<PathBuf> {
+        let mut dropped = Vec::new();
+        self.entries.retain(|e| match e {
+            Entry::Repo { path } if scan::repo_root(path).is_none() => {
+                dropped.push(path.clone());
+                false
+            }
+            _ => true,
+        });
         let groups: Vec<PathBuf> = self
             .entries
             .iter()
             .filter(|e| matches!(e, Entry::Group { .. }))
             .map(|e| e.path().to_path_buf())
             .collect();
-        groups
-            .iter()
-            .filter_map(|path| {
-                if !path.is_dir() {
-                    return Some(format!("{} is not a folder", path.display()));
-                }
-                self.scan_in(path).err().map(|err| format!("{err:#}"))
-            })
-            .collect()
+        for path in groups {
+            if !path.is_dir() || self.scan_in(&path).is_err() {
+                self.entries.retain(|e| !same_path(e.path(), &path));
+                dropped.push(path);
+            }
+        }
+        let pinned = std::mem::take(&mut self.pinned);
+        self.pinned = pinned
+            .into_iter()
+            .filter(|p| self.contains_repo(p) || !self.repos_in(p).is_empty())
+            .collect();
+        dropped
     }
 
     /// Takes `path` off the list: a top-level repo or group, or a repo or
     /// folder inside a group. Nothing on disk changes. A group left with no
     /// repos goes too. Returns false when `path` is not on the list.
     pub fn remove(&mut self, path: &Path) -> bool {
+        let removed = self.remove_entry(path);
+        if removed {
+            self.pinned.retain(|p| !is_within(p, path));
+        }
+        removed
+    }
+
+    fn remove_entry(&mut self, path: &Path) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| !same_path(e.path(), path));
         if self.entries.len() != before {
@@ -217,6 +240,41 @@ impl Library {
         self.entries
             .retain(|e| !matches!(e, Entry::Group { repos, .. } if repos.is_empty()));
         removed
+    }
+
+    /// Whether the repo or folder at `path` is on the Pinned tab.
+    pub fn is_pinned(&self, path: &Path) -> bool {
+        self.pinned.iter().any(|p| same_path(p, path))
+    }
+
+    /// Puts a repo or folder on the Pinned tab, last. False if it was there.
+    pub fn pin(&mut self, path: &Path) -> bool {
+        if self.is_pinned(path) {
+            return false;
+        }
+        self.pinned.push(path.to_path_buf());
+        true
+    }
+
+    /// Takes a repo or folder off the Pinned tab. False if it was not there.
+    pub fn unpin(&mut self, path: &Path) -> bool {
+        let before = self.pinned.len();
+        self.pinned.retain(|p| !same_path(p, path));
+        self.pinned.len() != before
+    }
+
+    /// The repos of the groups that are inside `folder`, for a pinned folder.
+    pub fn repos_in(&self, folder: &Path) -> Vec<PathBuf> {
+        self.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Group { repos, .. } => Some(repos),
+                Entry::Repo { .. } => None,
+            })
+            .flatten()
+            .filter(|r| is_within(r, folder))
+            .cloned()
+            .collect()
     }
 
     /// Forgets that `target`, or anything inside it, was removed from a
@@ -265,6 +323,12 @@ mod tests {
 
     fn mk_repo(dir: &Path) {
         fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(
+            dir.join(".git").join("HEAD"),
+            "ref: refs/heads/main
+",
+        )
+        .unwrap();
     }
 
     #[test]
@@ -315,11 +379,41 @@ mod tests {
             "rescan finds new repos"
         );
         fs::remove_dir_all(&root).unwrap();
-        assert_eq!(lib.rescan().len(), 1, "a missing folder is reported");
-        assert!(lib.contains_repo(&root.join("a")), "and its group is kept");
-
-        assert!(lib.remove(&root));
+        assert_eq!(lib.rescan(), vec![root.clone()], "a missing folder goes");
         assert!(lib.entries.is_empty());
+    }
+
+    #[test]
+    fn rescan_drops_repos_that_are_no_longer_repos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scan::normalize(tmp.path());
+        mk_repo(&root.join("kept"));
+        mk_repo(&root.join("broken"));
+        mk_repo(&root.join("gone"));
+        mk_repo(&root.join("group").join("x"));
+        let mut lib = Library::default();
+        for name in ["kept", "broken", "gone", "group"] {
+            lib.add(&root.join(name)).unwrap();
+        }
+        lib.pin(&root.join("broken"));
+        lib.pin(&root.join("kept"));
+
+        // What a half-deleted repo looks like: a .git folder with no HEAD.
+        fs::remove_file(root.join("broken").join(".git").join("HEAD")).unwrap();
+        fs::remove_dir_all(root.join("gone")).unwrap();
+        fs::remove_dir_all(root.join("group").join("x").join(".git")).unwrap();
+        assert_eq!(
+            lib.rescan(),
+            vec![root.join("broken"), root.join("gone"), root.join("group")]
+        );
+        assert_eq!(
+            lib.entries,
+            vec![Entry::Repo {
+                path: root.join("kept")
+            }]
+        );
+        assert_eq!(lib.pinned, vec![root.join("kept")]);
+        assert!(root.join("broken").is_dir(), "nothing on disk is deleted");
     }
 
     #[test]
@@ -362,6 +456,39 @@ mod tests {
     }
 
     #[test]
+    fn pins_keep_their_order_and_go_when_their_repo_is_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scan::normalize(tmp.path());
+        mk_repo(&root.join("a"));
+        mk_repo(&root.join("sub").join("b"));
+        mk_repo(&root.join("sub").join("c"));
+        let mut lib = Library::default();
+        lib.add(&root).unwrap();
+
+        assert!(lib.pin(&root.join("sub")));
+        assert!(lib.pin(&root.join("a")));
+        assert!(!lib.pin(&root.join("a")), "pinning twice does nothing");
+        assert_eq!(lib.pinned, vec![root.join("sub"), root.join("a")]);
+        assert_eq!(
+            lib.repos_in(&root.join("sub")),
+            vec![root.join("sub").join("b"), root.join("sub").join("c")]
+        );
+
+        assert!(lib.unpin(&root.join("sub")));
+        assert!(!lib.is_pinned(&root.join("sub")));
+        assert!(lib.is_pinned(&root.join("a")));
+
+        lib.pin(&root.join("sub").join("b"));
+        lib.remove(&root.join("sub"));
+        assert_eq!(
+            lib.pinned,
+            vec![root.join("a")],
+            "removing unpins what was inside"
+        );
+        assert!(root.join("sub").join("b").join(".git").is_dir());
+    }
+
+    #[test]
     fn folder_without_repos_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(Library::default().add(tmp.path()).is_err());
@@ -385,6 +512,7 @@ mod tests {
                     hidden: vec!["C:/g/y".into()],
                 },
             ],
+            pinned: vec!["C:/g/x".into()],
         };
         lib.save(&file).unwrap();
         assert_eq!(Library::load(&file).unwrap(), lib);

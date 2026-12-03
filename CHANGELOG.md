@@ -3,6 +3,17 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.0 (2026-12-03)
+
+- Pinned repos: right-click a repo or folder and choose Pin. The repo list has two tabs, Repositories and Pinned, and grit remembers which one was open. Pinned rows show a pin on the Repositories tab. Delete on the Pinned tab unpins.
+- Ctrl+1 and Ctrl+2 (⌘1, ⌘2) switch the repo list's tabs while it has the focus, and Local changes and Commits otherwise.
+- Commits, checkouts, fetches and branches made outside grit, such as in a terminal, show up by themselves.
+- A message that an action worked, such as after a push, goes away after 5 seconds. Errors stay until you close them.
+- Show in Explorer (Finder) in the menu of every row in the repo list.
+- The refresh button above the repo list takes off repos that no longer exist, and folders with no repos left. Nothing on disk is deleted.
+- Rows in the repo list that fold have a chevron, and a repo's submodules come before its worktrees.
+- README screenshots all use one theme.
+
 ## 0.5.0 (2026-12-03)
 
 - Preview: a Diff / Preview switch over a file's diff, in both tabs. Markdown and HTML show as a page, with pictures the page links to. Images show the old version beside the new one, with their size. PDFs, Office and design files and other binary files show the system's thumbnail (Explorer's on Windows, Quick Look on macOS). grit remembers your pick for each kind of file.

@@ -21,7 +21,7 @@ The builds are not signed yet, so the first start shows a warning. On Windows, c
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted.
+A `*` after a name means the repo has local changes. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab.
 
 ## What you can do
 
@@ -39,9 +39,13 @@ grit asks before anything that is hard to undo, including pushes.
 
 ![The Local changes tab, with unstaged and staged files, a file's diff, and the commit box](docs/images/local.png)
 
+![A changed Markdown file shown as a page with the Preview switch, picture included](docs/images/preview.png)
+
+![The history of one file across a rename, with a commit's version of the file as a page below](docs/images/file-history.png)
+
 ![The menu for a branch in the refs tree](docs/images/branches.png)
 
-![The theme list open over grit in Tokyo Night](docs/images/themes.png)
+![The theme list open over grit](docs/images/themes.png)
 
 ## Keyboard shortcuts
 
@@ -49,7 +53,7 @@ On macOS, use ⌘ for Ctrl.
 
 | Keys | What it does |
 | --- | --- |
-| Ctrl+1, Ctrl+2 | Local changes or Commits tab |
+| Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Space or Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files, or remove the picked repo, branch, tag or remote (asks first) |

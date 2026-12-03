@@ -39,6 +39,8 @@ pub struct Settings {
     pub panels: BTreeMap<String, f32>,
     /// Whether a file kind (`markdown`, `html`, `image`) opens on Preview rather than Diff, as last picked.
     pub preview: BTreeMap<String, bool>,
+    /// The repo list shows the Pinned tab rather than every repo.
+    pub pinned_tab: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +52,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             panels: BTreeMap::new(),
             preview: BTreeMap::new(),
+            pinned_tab: false,
         }
     }
 }
@@ -110,6 +113,7 @@ mod tests {
             ui_scale: 1.2,
             panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
             preview: BTreeMap::from([("markdown".to_string(), true)]),
+            pinned_tab: true,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

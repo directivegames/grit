@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,6 +24,7 @@ use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::repo::{self, CommitRow, RefKind};
+use grit_core::watch::{self, GitWatcher};
 use grit_core::{branch, remote, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
@@ -67,6 +69,8 @@ const CHUNK: usize = 500;
 /// Stop walking after this many commits.
 const MAX_COMMITS: usize = 200_000;
 const ROW_HEIGHT: f32 = 26.;
+/// How long a notice that a write worked stays under the header.
+const NOTICE_TIME: Duration = Duration::from_secs(5);
 /// The graph column's dragged width in the saved panel sizes.
 const GRAPH_KEY: &str = "graph";
 
@@ -125,6 +129,8 @@ pub struct RepoView {
     _remote_task: Option<Task<()>>,
     /// What the last header action did, or git's error; `true` for an error.
     notice: Option<(SharedString, bool)>,
+    /// Hides a notice that says a write worked. Errors stay until closed.
+    _notice_timer: Option<Task<()>>,
     /// The remote's web page; `None` while unknown or when there is none.
     web_url: Option<String>,
     _web_task: Task<()>,
@@ -136,6 +142,12 @@ pub struct RepoView {
     file_history: Option<FileHistory>,
     /// Give the commit list the keys on the next draw.
     want_focus: bool,
+    /// The refs the commit list was loaded from, to tell when it is out of date.
+    history_signature: Option<u64>,
+    _signature_task: Task<()>,
+    /// Wakes the view when git changes the repo outside grit.
+    _watcher: Option<GitWatcher>,
+    _watch_task: Task<()>,
 }
 
 /// The history of one file, shown in place of the commit list.
@@ -157,7 +169,12 @@ impl RepoView {
         );
         let panel = cx.new(|cx| CommitPanel::new(path.clone(), cx));
         let web_task = Self::load_web_url(path.clone(), cx);
+        let (watcher, watch_task) = Self::watch(path.clone(), cx);
         Self {
+            history_signature: None,
+            _signature_task: Self::read_signature(path.clone(), cx),
+            _watcher: watcher,
+            _watch_task: watch_task,
             _load: Self::load(path.clone(), cx),
             focus: cx.focus_handle(),
             panel,
@@ -183,6 +200,7 @@ impl RepoView {
             busy: false,
             _remote_task: None,
             notice: None,
+            _notice_timer: None,
             web_url: None,
             _web_task: web_task,
             _subscriptions: Vec::new(),
@@ -200,6 +218,65 @@ impl RepoView {
         if let Some(refs) = &self.refs {
             refs.update(cx, |r, cx| r.refresh(cx));
         }
+    }
+
+    /// Reads everything again after git changed the repo outside grit, such
+    /// as a commit in the terminal: the status and refs, and the commit list
+    /// when a branch, tag or HEAD moved.
+    pub fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return; // The write running now reloads everything when it ends.
+        }
+        self.refresh(cx);
+        let path = self.path.clone();
+        let task = cx.background_spawn(async move { watch::refs_signature(&path).ok() });
+        self._signature_task = cx.spawn(async move |this, cx| {
+            let signature = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if signature.is_some() && signature != this.history_signature {
+                    this.reload_history(cx);
+                }
+            });
+        });
+    }
+
+    /// Remembers which refs the commit list now loading comes from.
+    fn read_signature(path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
+        let task = cx.background_spawn(async move { watch::refs_signature(&path).ok() });
+        cx.spawn(async move |this, cx| {
+            let signature = task.await;
+            let _ = this.update(cx, |this, _| this.history_signature = signature);
+        })
+    }
+
+    /// Watches the repo's git folder. A burst of changes, as one commit
+    /// makes, is read once, a moment after it ends.
+    fn watch(path: PathBuf, cx: &mut Context<Self>) -> (Option<GitWatcher>, Task<()>) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let watcher = watch::watch_git(&path, move || {
+            let _ = tx.unbounded_send(());
+        })
+        .ok();
+        let task = cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
+                    let mut more = false;
+                    while rx.try_recv().is_ok() {
+                        more = true;
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+                if this.update(cx, |this, cx| this.catch_up(cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        (watcher, task)
     }
 
     /// Makes this the view of submodule `name` (its path in `parent`): the
@@ -226,6 +303,7 @@ impl RepoView {
         self.pending_jump = None;
         self.loading = true;
         self.error = None;
+        self._signature_task = Self::read_signature(self.path.clone(), cx);
         self._load = Self::load(self.path.clone(), cx);
         if let Some(refs) = &self.refs {
             refs.update(cx, |r, cx| r.refresh(cx));
@@ -392,9 +470,19 @@ impl RepoView {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.remote_op = None;
+                let worked = result.is_ok();
                 this.notice = Some(match result {
                     Ok(()) => (done, false),
                     Err(err) => (err.into(), true),
+                });
+                this._notice_timer = worked.then(|| {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(NOTICE_TIME).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        });
+                    })
                 });
                 this.reload_history(cx);
                 this.refresh(cx);
