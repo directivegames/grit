@@ -31,7 +31,7 @@ A `*` after a name means the repo has local changes. The refresh button above th
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
 - **Remotes:** Fetch, Pull, Rebase and Push in the header. Right-click **Remotes** to add one, or a remote to edit or remove it.
-- **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules.
+- **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. Submodules sit in the folders of their paths; the package button above the repo list hides or shows them.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 - **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
 - **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.

@@ -13,7 +13,9 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -76,6 +78,8 @@ pub struct GritApp {
     tree: Entity<TreeState>,
     /// The tree shows only the pinned repos and folders.
     pinned_tab: bool,
+    /// The tree leaves out submodules, unless the filter finds them.
+    hide_submodules: bool,
     /// The left pane and everything in it, to tell whether Ctrl+1 and
     /// Ctrl+2 switch its tabs or the repo view's.
     sidebar_focus: FocusHandle,
@@ -183,6 +187,7 @@ impl GritApp {
             submodules: HashMap::new(),
             tree,
             pinned_tab: settings.pinned_tab,
+            hide_submodules: settings.hide_submodules,
             sidebar_focus: cx.focus_handle(),
             pinned_rows: Rc::default(),
             nodes: Rc::default(),
@@ -245,6 +250,10 @@ impl GritApp {
     /// initialized first.
     fn open_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
         let id = work_folder_id(path);
+        // A hidden submodule opened from the refs tree: show them again.
+        if self.hide_submodules && !self.nodes.contains_key(&id) && self.is_submodule(path) {
+            self.set_hide_submodules(false, cx);
+        }
         match self.nodes.get(&id).cloned() {
             Some(Node::WorkFolder { missing: false, .. }) => {
                 self.tree.update(cx, |tree, cx| {
@@ -796,6 +805,22 @@ impl GritApp {
             .collect()
     }
 
+    /// Shows or hides submodules in the repo list, and remembers which.
+    fn set_hide_submodules(&mut self, hide: bool, cx: &mut Context<Self>) {
+        self.hide_submodules = hide;
+        self.save_settings(cx, |s| s.hide_submodules = hide);
+        self.rebuild_tree(cx);
+    }
+
+    /// Whether `path` is a submodule of a repo in the list.
+    fn is_submodule(&self, path: &Path) -> bool {
+        self.submodules
+            .values()
+            .flatten()
+            .flat_map(Submodule::flatten)
+            .any(|m| m.path == path)
+    }
+
     /// Switches the repo list between every repo and the pinned ones, and
     /// remembers which.
     fn show_tab(&mut self, pinned: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -994,6 +1019,7 @@ impl GritApp {
 
     /// Rows for the submodules of the work folder `folder`, each with the
     /// submodules inside it. `list` is given for those inside a submodule.
+    /// While submodules are hidden, only the ones the filter finds show.
     fn submodule_items(
         &self,
         folder: &Path,
@@ -1001,6 +1027,10 @@ impl GritApp {
         keep_all: bool,
         nodes: &mut HashMap<SharedString, Node>,
     ) -> Vec<TreeItem> {
+        if self.hide_submodules && self.query.is_empty() {
+            return Vec::new();
+        }
+        let keep_all = keep_all && !self.hide_submodules;
         let list = list
             .or_else(|| self.submodules.get(folder).map(Vec::as_slice))
             .unwrap_or_default();
@@ -1089,6 +1119,21 @@ impl GritApp {
                     .loading(self.rescanning)
                     .disabled(self.rescanning || self.library.entries.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
+            )
+            .child(
+                Button::new("submodules")
+                    .icon(Icon::empty().path("icons/package.svg"))
+                    .ghost()
+                    .xsmall()
+                    .selected(!self.hide_submodules)
+                    .tooltip(if self.hide_submodules {
+                        "Show submodules"
+                    } else {
+                        "Hide submodules"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_hide_submodules(!this.hide_submodules, cx);
+                    })),
             )
             .child({
                 let picker = self.theme_picker.clone();
