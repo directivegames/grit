@@ -17,63 +17,71 @@ use grit_core::skin::{self as core, Fit, Label, Margins, Skin, Slot};
 
 use crate::zoom::upx;
 
-/// The skin that comes with grit.
-const GLITTER: &str = include_str!("../resources/skins/glitter/skin.json");
-/// Its pictures, by the names `skin.json` uses.
-const GLITTER_FILES: &[(&str, &[u8])] = &[
-    (
-        "background.jpg",
-        include_bytes!("../resources/skins/glitter/background.jpg"),
-    ),
-    (
-        "flames.png",
-        include_bytes!("../resources/skins/glitter/flames.png"),
-    ),
-    (
-        "skull.png",
-        include_bytes!("../resources/skins/glitter/skull.png"),
-    ),
-    (
-        "heart.png",
-        include_bytes!("../resources/skins/glitter/heart.png"),
-    ),
-    (
-        "heart-purple.png",
-        include_bytes!("../resources/skins/glitter/heart-purple.png"),
-    ),
-    (
-        "star-outline.png",
-        include_bytes!("../resources/skins/glitter/star-outline.png"),
-    ),
-    (
-        "star-pink.png",
-        include_bytes!("../resources/skins/glitter/star-pink.png"),
-    ),
-    (
-        "star-green.png",
-        include_bytes!("../resources/skins/glitter/star-green.png"),
-    ),
-    (
-        "burst-white.png",
-        include_bytes!("../resources/skins/glitter/burst-white.png"),
-    ),
-    (
-        "burst-pink.png",
-        include_bytes!("../resources/skins/glitter/burst-pink.png"),
-    ),
-    (
-        "checker-wide.png",
-        include_bytes!("../resources/skins/glitter/checker-wide.png"),
-    ),
-    (
-        "checker-tall.png",
-        include_bytes!("../resources/skins/glitter/checker-tall.png"),
-    ),
-    (
-        "sparkle.png",
-        include_bytes!("../resources/skins/glitter/sparkle.png"),
-    ),
-];
+/// A skin that comes with grit: its `skin.json` and its pictures, by the
+/// names `skin.json` uses.
+struct Builtin {
+    json: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
+}
+
+/// The skins that come with grit.
+const BUILTIN: &[Builtin] = &[Builtin {
+    json: include_str!("../resources/skins/glitter/skin.json"),
+    files: &[
+        (
+            "background.jpg",
+            include_bytes!("../resources/skins/glitter/background.jpg"),
+        ),
+        (
+            "flames.png",
+            include_bytes!("../resources/skins/glitter/flames.png"),
+        ),
+        (
+            "skull.png",
+            include_bytes!("../resources/skins/glitter/skull.png"),
+        ),
+        (
+            "heart.png",
+            include_bytes!("../resources/skins/glitter/heart.png"),
+        ),
+        (
+            "heart-purple.png",
+            include_bytes!("../resources/skins/glitter/heart-purple.png"),
+        ),
+        (
+            "star-outline.png",
+            include_bytes!("../resources/skins/glitter/star-outline.png"),
+        ),
+        (
+            "star-pink.png",
+            include_bytes!("../resources/skins/glitter/star-pink.png"),
+        ),
+        (
+            "star-green.png",
+            include_bytes!("../resources/skins/glitter/star-green.png"),
+        ),
+        (
+            "burst-white.png",
+            include_bytes!("../resources/skins/glitter/burst-white.png"),
+        ),
+        (
+            "burst-pink.png",
+            include_bytes!("../resources/skins/glitter/burst-pink.png"),
+        ),
+        (
+            "checker-wide.png",
+            include_bytes!("../resources/skins/glitter/checker-wide.png"),
+        ),
+        (
+            "checker-tall.png",
+            include_bytes!("../resources/skins/glitter/checker-tall.png"),
+        ),
+        (
+            "sparkle.png",
+            include_bytes!("../resources/skins/glitter/sparkle.png"),
+        ),
+    ],
+}];
 
 /// The panels a skin frames.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,17 +147,19 @@ impl Global for Skins {}
 /// repo list. Returns messages for skins that did not load or have problems.
 pub fn load(library_file: &Path, cx: &mut App) -> Vec<String> {
     let (mut skins, mut messages) = core::load_all(&core::skins_dir(library_file));
-    let builtin = Skin::parse(GLITTER, |name| {
-        match GLITTER_FILES.iter().find(|(file, _)| *file == name) {
-            Some((_, bytes)) => Ok(bytes.to_vec()),
-            None => bail!("no file {name}"),
+    for builtin in BUILTIN {
+        let parsed = Skin::parse(builtin.json, |name| {
+            match builtin.files.iter().find(|(file, _)| *file == name) {
+                Some((_, bytes)) => Ok(bytes.to_vec()),
+                None => bail!("no file {name}"),
+            }
+        });
+        match parsed {
+            // A skin of the user's with the same name wins.
+            Ok(skin) if !skins.iter().any(|s| s.name == skin.name) => skins.push(skin),
+            Ok(_) => {}
+            Err(err) => messages.push(format!("grit's own skin: {err:#}")),
         }
-    });
-    match builtin {
-        // A skin of the user's with the same name wins.
-        Ok(skin) if !skins.iter().any(|s| s.name == skin.name) => skins.push(skin),
-        Ok(_) => {}
-        Err(err) => messages.push(format!("grit's own skin: {err:#}")),
     }
     let mut looks = Skins::default();
     for mut skin in skins {
@@ -484,4 +494,30 @@ fn hsla_of(c: core::Color) -> Hsla {
         a: c.a,
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BUILTIN;
+    use anyhow::bail;
+    use grit_core::skin::Skin;
+
+    #[test]
+    fn built_in_skins_load_without_problems() {
+        for builtin in BUILTIN {
+            let skin = Skin::parse(builtin.json, |name| {
+                match builtin.files.iter().find(|(file, _)| *file == name) {
+                    Some((_, bytes)) => Ok(bytes.to_vec()),
+                    None => bail!("no file {name}"),
+                }
+            })
+            .unwrap();
+            assert!(
+                skin.warnings.is_empty(),
+                "{}: {:?}",
+                skin.name,
+                skin.warnings
+            );
+        }
+    }
 }
