@@ -1,6 +1,8 @@
 //! The update offer in the status bar. A release build asks GitHub for the
-//! latest release when it starts; a newer one is offered, downloaded on
-//! request, and installed by a restart.
+//! latest release when it starts and every 30 minutes after; a newer one is
+//! offered, downloaded on request, and installed by a restart.
+
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -9,6 +11,9 @@ use gpui_kit::*;
 use grit_core::update::github::Release;
 use grit_core::update::install::{self, Install};
 use grit_core::update::{self, check_now, current_version, download_and_install};
+
+/// How long between checks while grit runs.
+const RECHECK: Duration = Duration::from_secs(30 * 60);
 
 enum State {
     Idle,
@@ -29,6 +34,8 @@ pub struct Updater {
     /// The installed copy an update replaces, or why this one cannot update.
     target: Result<Install, String>,
     _task: Option<Task<()>>,
+    /// The checks every [`RECHECK`], apart from `_task` so they never cancel a download.
+    _recheck: Option<Task<()>>,
 }
 
 enum Progress {
@@ -46,12 +53,39 @@ impl Updater {
             state: State::Idle,
             target,
             _task: None,
+            _recheck: None,
         };
         // Development builds don't check, unless asked to for testing.
         if !cfg!(debug_assertions) || std::env::var_os("GRIT_CHECK_UPDATES").is_some() {
             this.check(cx);
+            this._recheck = Some(Self::recheck(cx));
         }
         this
+    }
+
+    /// Asks GitHub again every [`RECHECK`], without showing that it does. A
+    /// newer release is offered only when nothing else is shown, or when an
+    /// older one is offered; a download or a ready update is left alone.
+    fn recheck(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(RECHECK).await;
+                let result = cx
+                    .background_spawn(async move { check_now(&current_version()) })
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if let (Ok(Some(release)), State::Idle | State::Available(_)) =
+                        (result, &this.state)
+                    {
+                        this.state = State::Available(release);
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     /// Whether there is anything to show.
