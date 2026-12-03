@@ -5,7 +5,7 @@ members = ["crates/grit-core", "crates/grit", "xtask"]
 default-members = ["crates/grit-core", "crates/grit"]
 
 [workspace.package]
-version = "0.6.4"
+version = "0.6.5"
 edition = "2024"
 repository = "https://github.com/directivegames/grit"
 

@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.5 (2026-12-03)
+
+- grit checks for a new release every 30 minutes while it runs, not only when it starts.
+- In Local changes, a file's folder uses the whole row. The Stage or Unstage button shows only on the row under the mouse.
+- The buttons above the repo list stay inside it: the list can't be dragged narrower than they need.
+
 ## 0.6.4 (2026-12-03)
 
 - The window opens where it was when grit last closed, maximized if it was.
