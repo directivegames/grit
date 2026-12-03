@@ -307,6 +307,7 @@ impl Render for CommitPanel {
                         .child(
                             resizable_panel()
                                 .size(prefs::panel_size("commit_files", 320., cx))
+                                .fixed()
                                 .size_range(px(160.)..px(800.))
                                 .child(
                                     v_flex()

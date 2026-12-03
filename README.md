@@ -21,7 +21,7 @@ The builds are not signed yet, so the first start shows a warning. On Windows, c
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts. The title bar at the top shows the folder that is open.
+A `*` after a name means the repo has local changes. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
 
 ## What you can do
 

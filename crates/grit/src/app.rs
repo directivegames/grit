@@ -114,21 +114,28 @@ pub struct GritApp {
     /// The list under the theme button, and whether it is open.
     theme_picker: Entity<ThemePicker>,
     theme_open: bool,
+    _save_place: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
+/// The repo list file. `GRIT_LIBRARY` points grit at another one, for tests.
+/// The settings live next to it.
+pub fn library_file() -> PathBuf {
+    std::env::var_os("GRIT_LIBRARY")
+        .map(PathBuf::from)
+        .or_else(|| Library::default_file().ok())
+        .unwrap_or_else(|| PathBuf::from("grit-library.json"))
+}
+
 impl GritApp {
+    /// Needs [`prefs::init`] first, which `main` calls before it opens the
+    /// window so the window opens where it was.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // GRIT_LIBRARY points grit at another repo list, for tests.
-        let library_file = std::env::var_os("GRIT_LIBRARY")
-            .map(PathBuf::from)
-            .or_else(|| Library::default_file().ok())
-            .unwrap_or_else(|| PathBuf::from("grit-library.json"));
+        let library_file = library_file();
         let (library, status) = match Library::load(&library_file) {
             Ok(library) => (library, None),
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
         };
-        prefs::init(Settings::file_for(&library_file), cx);
         let settings = prefs::get(cx).clone();
         zoom::set_scale(settings.ui_scale, cx);
         zoom::load_themes(cx);
@@ -170,6 +177,21 @@ impl GritApp {
                     zoom::set_theme(&settings, window, cx);
                 }
             }),
+            // Keep where the window is once it stops moving, not at every step of a drag.
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let Some(place) = prefs::window_place(window) else {
+                    return;
+                };
+                this._save_place = Some(cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(500))
+                        .await;
+                    cx.update(|cx| {
+                        // A failed save only loses the place; the next move tries again.
+                        let _ = prefs::update(cx, |s| s.window = Some(place));
+                    });
+                }));
+            }),
             cx.observe(&tree, |this, tree, cx| this.on_tree_changed(&tree, cx)),
             cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
                 this.on_fold(event, cx)
@@ -208,6 +230,7 @@ impl GritApp {
             restore: settings.last_open.clone(),
             theme_picker,
             theme_open: false,
+            _save_place: None,
             _subscriptions: subscriptions,
         };
         window.focus(&this.focus, cx);
@@ -1561,6 +1584,7 @@ impl Render for GritApp {
                         .child(
                             resizable_panel()
                                 .size(prefs::panel_size("sidebar", 300., cx))
+                                .fixed()
                                 .size_range(px(180.)..px(600.))
                                 .bg(theme.sidebar)
                                 .child(skin::frame(Part::Sidebar, sidebar, cx)),

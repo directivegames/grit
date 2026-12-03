@@ -45,6 +45,19 @@ pub struct Settings {
     pub hide_submodules: bool,
     /// The work folder open last, so the next start opens it again.
     pub last_open: Option<PathBuf>,
+    /// Where the window was, so the next start opens it there.
+    pub window: Option<WindowPlace>,
+}
+
+/// The window's place in logical pixels. When it is maximized, the rest is
+/// where it goes back to on restore.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
 }
 
 impl Default for Settings {
@@ -59,6 +72,7 @@ impl Default for Settings {
             pinned_tab: false,
             hide_submodules: false,
             last_open: None,
+            window: None,
         }
     }
 }
@@ -122,6 +136,13 @@ mod tests {
             pinned_tab: true,
             hide_submodules: true,
             last_open: Some(tmp.path().join("atlas")),
+            window: Some(WindowPlace {
+                x: 40.,
+                y: 30.,
+                width: 1200.,
+                height: 800.,
+                maximized: true,
+            }),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

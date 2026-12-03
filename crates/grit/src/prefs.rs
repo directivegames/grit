@@ -1,4 +1,4 @@
-//! The settings every view shares: theme, UI scale and panel sizes. One copy
+//! The settings every view shares: theme, UI scale, panel and window sizes. One copy
 //! lives in a GPUI global, so a change from one view never overwrites a
 //! change from another, and each change is saved at once.
 
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::*;
-use grit_core::settings::Settings;
+use grit_core::settings::{Settings, WindowPlace};
 
 struct Store {
     settings: Settings,
@@ -59,4 +59,53 @@ pub fn remember(
             }
         });
     }
+}
+
+/// Where the window opens: where it was when grit last closed, or in the
+/// middle of the main screen. A place on a screen that is gone moves back
+/// to the middle of the main screen.
+pub fn window_bounds(cx: &App) -> WindowBounds {
+    let saved = get(cx).window.filter(|place| {
+        [place.x, place.y, place.width, place.height]
+            .iter()
+            .all(|n| n.is_finite())
+    });
+    let Some(place) = saved else {
+        return WindowBounds::Windowed(Bounds::centered(None, size(px(1400.), px(900.)), cx));
+    };
+    let mut bounds = Bounds::new(
+        point(px(place.x), px(place.y)),
+        size(px(place.width.max(480.)), px(place.height.max(320.))),
+    );
+    if !cx
+        .displays()
+        .iter()
+        .any(|display| display.bounds().intersects(&bounds))
+    {
+        bounds = Bounds::centered(None, bounds.size, cx);
+    }
+    if place.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    }
+}
+
+/// Where the window is now, for [`window_bounds`] to open it there again.
+/// `None` while it is minimized, which has no place worth keeping.
+pub fn window_place(window: &Window) -> Option<WindowPlace> {
+    if window.viewport_size().width <= px(0.) {
+        return None;
+    }
+    let (bounds, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(bounds) => (bounds, false),
+        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+    };
+    Some(WindowPlace {
+        x: f32::from(bounds.origin.x),
+        y: f32::from(bounds.origin.y),
+        width: f32::from(bounds.size.width),
+        height: f32::from(bounds.size.height),
+        maximized,
+    })
 }

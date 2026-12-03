@@ -2100,6 +2100,7 @@ impl Render for RepoView {
                 .child(
                     resizable_panel()
                         .size(prefs::panel_size("history", 380., cx))
+                        .fixed()
                         .size_range(px(120.)..px(2000.))
                         .child(skin::frame(Part::Commits, list, cx)),
                 )
@@ -2115,6 +2116,7 @@ impl Render for RepoView {
                     .child(
                         resizable_panel()
                             .size(prefs::panel_size("changes", 300., cx))
+                            .fixed()
                             .size_range(px(240.)..px(800.))
                             .child(skin::frame(Part::Changes, changes, cx)),
                     )
@@ -2146,6 +2148,7 @@ impl Render for RepoView {
             .child(
                 resizable_panel()
                     .size(prefs::panel_size("refs", 220., cx))
+                    .fixed()
                     .size_range(px(160.)..px(600.))
                     .child(skin::frame(Part::Refs, refs, cx)),
             )
@@ -2157,6 +2160,7 @@ impl Render for RepoView {
                 .child(
                     resizable_panel()
                         .size(prefs::panel_size("terminal", 260., cx))
+                        .fixed()
                         .size_range(px(80.)..px(2000.))
                         .child(skin::frame(Part::Terminal, terminal, cx)),
                 )

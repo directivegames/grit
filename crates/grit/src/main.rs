@@ -26,6 +26,7 @@ mod zoom;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
+use grit_core::settings::Settings;
 
 const USAGE: &str = "Usage: grit [<folder>...]
 
@@ -66,11 +67,11 @@ fn main() {
         .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
+            prefs::init(Settings::file_for(&app::library_file()), cx);
             // grit draws its own title bar (see `app.rs`), so the system's
             // takes no room. The title still names the window in the taskbar.
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(prefs::window_bounds(cx)),
                 titlebar: Some(TitlebarOptions {
                     title: Some(format!("grit {}", env!("CARGO_PKG_VERSION")).into()),
                     ..TitleBar::title_bar_options()
