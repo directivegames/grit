@@ -3,6 +3,16 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.3 (2026-12-03)
+
+- Hot keys: Ctrl+Shift+F, L, R and P fetch, pull, rebase and push (Push still asks). Ctrl+P goes to a repo: type its name and press Enter. Ctrl+F filters the repo list or the refs. Ctrl+Tab goes back to the repo open before. F5 reads the repo again. Ctrl+Shift+T opens the themes, Ctrl+Shift+E shows the folder in Explorer (Finder), Ctrl+Shift+G opens the remote's website. Ctrl+/ lists every shortcut. On macOS use ⌘ for Ctrl.
+- Buttons with a shortcut show it in their tooltip, and small buttons are a size bigger.
+- grit draws its own title bar, with the open folder in it. Under a skin, the skin's picture shows through it.
+- A button above the repo list, or Ctrl+Shift+H, hides or shows submodules.
+- The theme list goes into columns when it is taller than the window. Right-click a skin to open its folder.
+- Glitter is no longer built in. Skins all come from the `skins` folder next to grit's repo list.
+- A worktree with local changes opens on them.
+
 ## 0.6.2 (2026-12-03)
 
 - grit opens the repo, worktree or submodule you had open last when it starts.
