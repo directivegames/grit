@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.2 (2026-12-03)
+
+- grit opens the repo, worktree or submodule you had open last when it starts.
+
 ## 0.6.1 (2026-12-03)
 
 - Skins: a skin adds a background picture, glowing frames around the panels, stickers and lines of text that show the open repo's branch, commits, pulls and local changes. Pick Glitter under Skins in the theme list. Pick any other theme to turn it off.
