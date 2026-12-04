@@ -610,6 +610,10 @@ impl RepoView {
                     ChangesEvent::Resolve(how, paths) => {
                         this.on_resolve(*how, paths.clone(), window, cx)
                     }
+                    ChangesEvent::StashAll => this.open_stash_dialog(window, cx),
+                    ChangesEvent::Stash { paths, shown } => {
+                        this.open_stash_files_dialog(paths.clone(), shown.clone(), window, cx)
+                    }
                 },
             ));
             self._subscriptions.push(cx.subscribe(
@@ -1484,6 +1488,39 @@ impl RepoView {
         });
     }
 
+    /// Asks for a stash message, then stashes only `paths`, which the user
+    /// sees as `shown`. The other local changes stay.
+    fn open_stash_files_dialog(
+        &mut self,
+        paths: Vec<String>,
+        shown: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        let form = Form {
+            title: format!("Stash {shown}").into(),
+            note: Some(
+                "Puts these changes away, staged and not, and leaves the other local changes as they are."
+                    .into(),
+            ),
+            fields: vec![("Message (optional)".into(), String::new())],
+            check: None,
+            ok: "Stash".into(),
+        };
+        open_form(form, window, cx, move |values, _, cx| {
+            let message = values.into_iter().next().unwrap_or_default();
+            let paths = paths.clone();
+            let done = format!("Stashed {shown}");
+            let _ = view.update(cx, |this, cx| {
+                this.run_git(None, done.into(), cx, move |path| {
+                    stash::stash_push_paths(path, &message, &paths)
+                })
+            });
+            true
+        });
+    }
+
     /// Asks for a tag name and an optional message, then tags commit row `ix`.
     fn open_tag_dialog(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.commits.get(ix) else {
@@ -1802,20 +1839,6 @@ impl RepoView {
                 ahead,
                 RemoteOp::Push,
             ))
-            .child(
-                Button::new("stash")
-                    .icon(Icon::empty().path("icons/archive.svg"))
-                    .ghost()
-                    .tooltip(if self.stashable(cx).0 {
-                        "Stash the local changes"
-                    } else {
-                        "Stash: there are no local changes"
-                    })
-                    .disabled(busy || !self.stashable(cx).0)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_stash_dialog(window, cx)),
-                    ),
-            )
             .child(
                 Button::new("open-folder")
                     .icon(Icon::empty().path("icons/folder-open.svg"))

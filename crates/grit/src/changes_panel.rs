@@ -20,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use grit_core::conflict::{self, OpKind, Operation};
 use grit_core::patch::{self, PartAction};
+use grit_core::pick::Picks;
 use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
@@ -40,6 +41,11 @@ pub enum ChangesEvent {
     ShowHistory(String),
     /// Resolve conflicted files.
     Resolve(Resolve, Vec<String>),
+    /// Stash only these files. `paths` has both paths of a renamed file;
+    /// `shown` names the files for the user.
+    Stash { paths: Vec<String>, shown: String },
+    /// Stash all the local changes.
+    StashAll,
 }
 
 /// A way to resolve conflicted files.
@@ -90,7 +96,7 @@ pub struct ChangesPanel {
     /// Unstage button. The others leave the room to the file's folder.
     hovered: Option<(Side, String)>,
     /// The picked files, all on `marked_side`. The selected file is one of them.
-    marked: BTreeSet<String>,
+    marked: Picks<String>,
     marked_side: Side,
     diff: Entity<DiffView>,
     message: Entity<TextareaState>,
@@ -130,7 +136,7 @@ impl ChangesPanel {
             prefilled: None,
             error: None,
             selected: None,
-            marked: BTreeSet::new(),
+            marked: Picks::default(),
             marked_side: Side::Unstaged,
             hovered: None,
             diff,
@@ -344,7 +350,7 @@ impl ChangesPanel {
             Some((side, path)) => {
                 if side != self.marked_side || self.marked.is_empty() {
                     self.marked_side = side;
-                    self.marked = BTreeSet::from([path.clone()]);
+                    self.marked.only(path.clone());
                 }
                 self.show(side, path, cx);
             }
@@ -363,43 +369,35 @@ impl ChangesPanel {
     /// Picks only this file and shows its diff.
     fn select(&mut self, side: Side, path: String, cx: &mut Context<Self>) {
         self.marked_side = side;
-        self.marked = BTreeSet::from([path.clone()]);
+        self.marked.only(path.clone());
         self.show(side, path, cx);
     }
 
+    /// The paths of one side's list, in list order.
+    fn paths(&self, side: Side) -> Vec<String> {
+        self.list(side).iter().map(|e| e.path.clone()).collect()
+    }
+
     /// A click on a row: alone, with Ctrl or Cmd to add or remove it, or
-    /// with Shift to pick the range from the selected file.
+    /// with Shift to pick the range from the last click, as in the commit
+    /// list. Picks stay in one list, so a click in the other list starts
+    /// again there.
     fn click(&mut self, side: Side, path: String, modifiers: Modifiers, cx: &mut Context<Self>) {
         let same_side = side == self.marked_side && !self.marked.is_empty();
         if (modifiers.control || modifiers.platform) && same_side {
-            if self.marked.contains(&path) {
-                if self.marked.len() > 1 {
-                    self.marked.remove(&path);
-                    // Keep showing a picked file.
-                    if let Some(first) = self.marked_paths().into_iter().next() {
-                        self.show(side, first, cx);
-                    }
-                }
-            } else {
-                self.marked.insert(path.clone());
+            if self.marked.toggle(path.clone()) {
                 self.show(side, path, cx);
+            } else if let Some(first) = self.marked_paths().into_iter().next() {
+                // Keep showing a picked file.
+                self.show(side, first, cx);
             }
             return;
         }
         if modifiers.shift && same_side {
-            let list = self.list(side);
-            let anchor = self
-                .selected
-                .as_ref()
-                .filter(|(s, _)| *s == side)
-                .and_then(|(_, p)| list.iter().position(|e| &e.path == p));
-            let target = list.iter().position(|e| e.path == path);
-            if let (Some(a), Some(b)) = (anchor, target) {
-                let range = a.min(b)..=a.max(b);
-                self.marked = list[range].iter().map(|e| e.path.clone()).collect();
-                cx.notify();
-                return;
-            }
+            let order = self.paths(side);
+            self.marked.range(&path, order);
+            self.show(side, path, cx);
+            return;
         }
         self.select(side, path, cx);
     }
@@ -477,7 +475,7 @@ impl ChangesPanel {
             *side = to;
         }
         self.marked_side = to;
-        self.marked = paths.iter().cloned().collect();
+        self.marked.set(paths.iter().cloned());
     }
 
     fn stage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
@@ -496,6 +494,30 @@ impl ChangesPanel {
         self.run("Unstaging…", cx, move |repo| {
             status::unstage(&repo, &paths)
         });
+    }
+
+    /// Asks the repo view to stash the picked files, staged and not.
+    pub fn stash_marked(&mut self, cx: &mut Context<Self>) {
+        let entries: Vec<&StatusEntry> = self
+            .list(self.marked_side)
+            .iter()
+            .filter(|e| self.marked.contains(&e.path))
+            .collect();
+        if entries.is_empty() || self.busy.is_some() {
+            return;
+        }
+        if entries.iter().any(|e| e.state == FileState::Conflicted) {
+            self.action_error = Some(
+                "A conflicted file cannot be stashed: resolve it first, or abort the merge.".into(),
+            );
+            cx.notify();
+            return;
+        }
+        let shown: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+        let mut paths = shown.clone();
+        paths.extend(entries.iter().filter_map(|e| e.old_path.clone()));
+        let shown = describe_files(&shown);
+        cx.emit(ChangesEvent::Stash { paths, shown });
     }
 
     /// Asks, then throws away the changes of the picked files.
@@ -698,6 +720,9 @@ impl ChangesPanel {
                     FileState::Conflicted => theme.danger,
                 };
                 let picked = side == self.marked_side && self.marked.contains(&entry.path);
+                // The files the row's menu acts on: the picked ones when the
+                // row is one of them, else the row alone.
+                let menu_count = if picked { self.marked.len() } else { 1 };
                 let path = entry.path.clone();
                 let id = if side == Side::Staged {
                     ("staged", ix)
@@ -758,22 +783,35 @@ impl ChangesPanel {
                 }))
                 .context_menu(move |menu, _, _| {
                     let path = menu_path.clone();
-                    let (move_panel, discard_panel, history_panel) =
-                        (panel.clone(), panel.clone(), panel.clone());
-                    let (move_path, discard_path, history_path) =
-                        (path.clone(), path.clone(), path.clone());
+                    let (move_panel, discard_panel, stash_panel, history_panel) =
+                        (panel.clone(), panel.clone(), panel.clone(), panel.clone());
+                    let (move_path, discard_path, stash_path, history_path) =
+                        (path.clone(), path.clone(), path.clone(), path.clone());
                     let menu = if conflicted {
                         conflict_items(menu, &panel, &path, &sides, has_tool).separator()
                     } else {
                         menu
                     };
+                    let (move_label, discard_label, stash_label) = if menu_count > 1 {
+                        (
+                            format!("{button_label} {menu_count} files"),
+                            format!("Discard {menu_count} files…"),
+                            format!("Stash {menu_count} files…"),
+                        )
+                    } else {
+                        (
+                            button_label.to_string(),
+                            "Discard changes…".to_string(),
+                            "Stash…".to_string(),
+                        )
+                    };
                     let menu = menu
-                        .item(PopupMenuItem::new(button_label).on_click(move |_, _, cx| {
+                        .item(PopupMenuItem::new(move_label).on_click(move |_, _, cx| {
                             let _ = move_panel
                                 .update(cx, |this, cx| this.move_files(side, &move_path, cx));
                         }))
-                        .item(PopupMenuItem::new("Discard changes…").on_click(
-                            move |_, window, cx| {
+                        .item(
+                            PopupMenuItem::new(discard_label).on_click(move |_, window, cx| {
                                 let _ = discard_panel.update(cx, |this, cx| {
                                     // A file outside the picked ones is discarded alone.
                                     if !(side == this.marked_side
@@ -784,11 +822,26 @@ impl ChangesPanel {
                                     }
                                     this.discard_marked(window, cx);
                                 });
-                            },
-                        ))
-                        .separator();
+                            }),
+                        )
+                        .item(PopupMenuItem::new(stash_label).on_click(move |_, _, cx| {
+                            let _ = stash_panel.update(cx, |this, cx| {
+                                // A file outside the picked ones is stashed alone.
+                                if !(side == this.marked_side && this.marked.contains(&stash_path))
+                                {
+                                    this.select(side, stash_path.clone(), cx);
+                                    cx.emit(ChangesEvent::FileSelected);
+                                }
+                                this.stash_marked(cx);
+                            });
+                        }));
+                    // History, Open, Show in Explorer and Copy path are for
+                    // one file.
+                    if menu_count > 1 {
+                        return menu;
+                    }
                     file_items(
-                        menu,
+                        menu.separator(),
                         menu_repo.clone(),
                         path,
                         preview::local_versions(&menu_entry, side == Side::Staged),
@@ -840,17 +893,17 @@ impl ChangesPanel {
     fn render_section(&mut self, side: Side, focused: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let count = self.list(side).len();
-        let (title, all_label, some_label) = match side {
-            Side::Unstaged => ("Unstaged", "Stage all", "Stage"),
-            Side::Staged => ("Staged", "Unstage all", "Unstage"),
+        // The header only has actions on the whole list; the picked files
+        // have the right-click menu, Enter, Delete and the row buttons. The
+        // arrows say where the changes go: aside to a stash, down to Staged,
+        // or back up.
+        let (title, all_label, all_icon) = match side {
+            Side::Unstaged => ("Unstaged", "Stage all", "icons/arrow-down.svg"),
+            Side::Staged => ("Staged", "Unstage all", "icons/arrow-up.svg"),
         };
         let busy = self.busy.is_some();
-        // With more than one file picked here, buttons for just those.
-        let picked = if side == self.marked_side {
-            self.marked.len()
-        } else {
-            0
-        };
+        let any_change =
+            !self.list(Side::Unstaged).is_empty() || !self.list(Side::Staged).is_empty();
         let list = match side {
             Side::Unstaged => uniform_list(
                 "unstaged",
@@ -882,40 +935,35 @@ impl ChangesPanel {
                     .text_color(theme.muted_foreground)
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(format!("{title} ({count})"))
-                    .child(div().flex_1())
-                    .when(picked > 0, |el| {
+                    .overflow_hidden()
+                    // In a narrow panel the title gives way, not the buttons.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("{title} ({count})")),
+                    )
+                    .when(side == Side::Unstaged, |el| {
                         el.child(
-                            Button::new(SharedString::from(format!("discard-{title}")))
-                                .icon(Icon::empty().path("icons/undo-2.svg"))
+                            Button::new("stash-all")
+                                .label("Stash all")
+                                .icon(Icon::empty().path("icons/arrow-left.svg"))
                                 .ghost()
-                                .small()
-                                .tooltip(if picked == 1 {
-                                    "Discard changes (Delete)".to_string()
-                                } else {
-                                    format!("Discard changes to {picked} files (Delete)")
-                                })
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.discard_marked(window, cx)
-                                })),
-                        )
-                    })
-                    .when(picked > 1, |el| {
-                        el.child(
-                            Button::new(SharedString::from(format!("move-picked-{title}")))
-                                .label(format!("{some_label} {picked}"))
-                                .ghost()
-                                .small()
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_selected(cx))),
+                                .xsmall()
+                                .tooltip("Stash all local changes, staged and not")
+                                .disabled(!any_change || busy)
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::StashAll)),
+                                ),
                         )
                     })
                     .child(
                         Button::new(all_label)
                             .label(all_label)
+                            .icon(Icon::empty().path(all_icon))
                             .ghost()
-                            .small()
+                            .xsmall()
                             .disabled(count == 0 || busy)
                             .on_click(cx.listener(move |this, _, _, cx| match side {
                                 Side::Unstaged => {
@@ -1015,12 +1063,14 @@ impl ChangesPanel {
             }
             "a" if command => {
                 cx.stop_propagation();
-                self.marked = self
-                    .list(self.marked_side)
-                    .iter()
-                    .map(|e| e.path.clone())
-                    .collect();
+                let all = self.paths(self.marked_side);
+                self.marked.set(all);
                 cx.notify();
+                return;
+            }
+            "up" | "down" if keys.modifiers.shift && !command => {
+                cx.stop_propagation();
+                self.extend_pick(keys.key == "up", cx);
                 return;
             }
             _ => {}
@@ -1058,6 +1108,40 @@ impl ChangesPanel {
                 .scroll_to_item(next - unstaged, ScrollStrategy::Nearest),
         }
         self.select(side, path, cx);
+        cx.emit(ChangesEvent::FileSelected);
+    }
+
+    /// Shift with Up or Down makes the picked range longer or shorter, as in
+    /// the commit list. It stops at the end of the list rather than going on
+    /// into the other one, as picks stay in one list.
+    fn extend_pick(&mut self, up: bool, cx: &mut Context<Self>) {
+        let Some((side, path)) = self.selected.clone() else {
+            return;
+        };
+        let order = self.paths(side);
+        let Some(at) = order.iter().position(|p| *p == path) else {
+            return;
+        };
+        let Some(next) = (if up { at.checked_sub(1) } else { Some(at + 1) }) else {
+            return;
+        };
+        let Some(to) = order.get(next).cloned() else {
+            return;
+        };
+        if side != self.marked_side || !self.marked.contains(&path) {
+            self.marked_side = side;
+            self.marked.only(path);
+        }
+        self.marked.range(&to, order);
+        match side {
+            Side::Unstaged => self
+                .unstaged_scroll
+                .scroll_to_item(next, ScrollStrategy::Nearest),
+            Side::Staged => self
+                .staged_scroll
+                .scroll_to_item(next, ScrollStrategy::Nearest),
+        }
+        self.show(side, to, cx);
         cx.emit(ChangesEvent::FileSelected);
     }
 

@@ -2,6 +2,7 @@
 //! or a range with Shift-click, as in a file manager. Rows are kept by what
 //! they are, such as a commit id, not by where they are in the list.
 
+use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::hash::Hash;
 
@@ -83,7 +84,33 @@ impl<T: Eq + Hash + Clone> Picks<T> {
         self.picked = picked;
     }
 
-    pub fn contains(&self, item: &T) -> bool {
+    /// Picks exactly `items`, as after Select all or after the picked rows
+    /// moved to another list. The anchor stays if it is one of them.
+    pub fn set(&mut self, items: impl IntoIterator<Item = T>) {
+        self.picked = items.into_iter().collect();
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|a| !self.picked.contains(a))
+        {
+            self.anchor = None;
+        }
+    }
+
+    /// Takes off the rows `keep` says no to, as when they left the list.
+    pub fn retain(&mut self, keep: impl Fn(&T) -> bool) {
+        self.picked.retain(|item| keep(item));
+        if self.anchor.as_ref().is_some_and(|a| !keep(a)) {
+            self.anchor = None;
+        }
+    }
+
+    /// Whether `item` is picked. Takes a borrowed form, such as a `&str`
+    /// for picks of `String`.
+    pub fn contains<Q: Hash + Eq + ?Sized>(&self, item: &Q) -> bool
+    where
+        T: Borrow<Q>,
+    {
         self.picked.contains(item)
     }
 
@@ -163,6 +190,24 @@ mod tests {
         // The anchor is not shown: start again from the clicked row.
         picks.range(&'e', ['c', 'e']);
         assert_eq!(picked(&picks), "e");
+    }
+
+    #[test]
+    fn set_and_retain_keep_the_anchor_only_while_it_is_picked() {
+        let mut picks = Picks::default();
+        picks.only('b');
+        picks.set(['a', 'b', 'c']);
+        picks.range(&'d', ROWS);
+        assert_eq!(picked(&picks), "bcd");
+        // b leaves the list: the next range starts again from the row.
+        picks.retain(|&row| row != 'b');
+        assert_eq!(picked(&picks), "cd");
+        picks.range(&'e', ROWS);
+        assert_eq!(picked(&picks), "e");
+        picks.only('a');
+        picks.set(['e', 'f']);
+        picks.range(&'c', ROWS);
+        assert_eq!(picked(&picks), "c");
     }
 
     #[test]

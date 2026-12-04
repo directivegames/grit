@@ -470,7 +470,7 @@ fn start_of(range: Option<&str>) -> u32 {
         .unwrap_or(0)
 }
 
-fn has_head(repo: &Path) -> bool {
+pub(crate) fn has_head(repo: &Path) -> bool {
     git(repo, &["rev-parse", "--verify", "--quiet", "HEAD"], None).is_ok()
 }
 

@@ -47,6 +47,14 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Changes",
         &[
+            (
+                "Ctrl-click, Shift-click, Ctrl+A",
+                "Pick one more file, a range, or the whole list",
+            ),
+            (
+                "Shift+Up, Shift+Down",
+                "Make the picked range longer or shorter",
+            ),
             ("Enter", "Stage or unstage the picked files"),
             ("Delete", "Discard or remove what is picked (asks first)"),
             ("Ctrl+Enter", "Commit"),

@@ -7,12 +7,13 @@
 //! elsewhere, so each write first checks that `stash@{n}` is still the stash
 //! the user picked.
 
+use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use gix::ObjectId;
 
-use crate::status::git;
+use crate::status::{git, git_with_env};
 
 /// `git stash push`: puts the local changes away and leaves the work folder
 /// at HEAD. `untracked` takes untracked files too (`-u`). An empty message
@@ -33,6 +34,157 @@ pub fn stash_push(repo: &Path, message: &str, untracked: bool) -> Result<()> {
         bail!("there are no local changes to stash");
     }
     Ok(())
+}
+
+/// `git stash push -- <paths>`: stashes only the changes to `paths`, staged
+/// and not, and leaves the other local changes as they are. Untracked files
+/// among `paths` are taken too. Paths are matched as they are, so a name with
+/// `*` or `[` stashes only that file. A renamed file needs its old and new
+/// paths. Fails when none of them has a change.
+///
+/// git refuses a path that is in neither the index nor the work folder, such
+/// as a file whose deletion is staged or the old path of a staged rename, and
+/// with untracked files it does so after saving the stash. Those paths are
+/// unstaged first, so the stash holds their deletion as not staged.
+pub fn stash_push_paths(repo: &Path, message: &str, paths: &[String]) -> Result<()> {
+    if paths.is_empty() {
+        bail!("no files are picked to stash");
+    }
+    let literal = [("GIT_LITERAL_PATHSPECS", "1")];
+    let missing: Vec<&str> = paths
+        .iter()
+        .filter(|p| repo.join(p).symlink_metadata().is_err())
+        .map(String::as_str)
+        .collect();
+    if !missing.is_empty() {
+        let mut args = vec!["ls-files", "-z", "--cached", "--"];
+        args.extend(&missing);
+        let out = git_with_env(repo, &args, None, &literal)?;
+        let indexed: Vec<&[u8]> = out.split(|&b| b == 0).collect();
+        let gone: Vec<&str> = missing
+            .into_iter()
+            .filter(|p| !indexed.contains(&p.as_bytes()))
+            .collect();
+        if !gone.is_empty() && crate::status::has_head(repo) {
+            let mut args = vec!["restore", "--staged", "--"];
+            args.extend(&gone);
+            git_with_env(repo, &args, None, &literal)?;
+        }
+    }
+    let before = top(repo);
+    let mut args = vec!["stash", "push", "--include-untracked"];
+    let message = message.trim();
+    if !message.is_empty() {
+        args.extend(["--message", message]);
+    }
+    // Long path lists go through stdin so the command line never gets too long.
+    args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    let list = paths.join("\0");
+    git_with_env(repo, &args, Some(list.as_bytes()), &literal)?;
+    if top(repo) == before {
+        bail!("the picked files have no changes to stash");
+    }
+    trim_top(repo, paths)
+        .context("the picked files were stashed, but the stash also holds the other staged changes")
+}
+
+/// git puts the whole index into a stash of some paths, so the stash would
+/// also hold staged changes that were not picked and that stay in the work
+/// folder. Applying it later would bring those back again. This swaps the
+/// newest stash for one holding only `paths`: its commits are rebuilt from
+/// the commit it was made on plus `paths` as git saved them. Untracked files
+/// are kept, as git took only the picked ones.
+fn trim_top(repo: &Path, paths: &[String]) -> Result<()> {
+    let hex = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_string();
+    let rev = |spec: &str| -> Result<String> {
+        git(repo, &["rev-parse", "--verify", "--quiet", spec], None).map(hex)
+    };
+    let stash = rev("refs/stash")?;
+    let base = rev(&format!("{stash}^1"))?;
+    let old_index = rev(&format!("{stash}^2"))?;
+    let untracked = rev(&format!("{stash}^3")).ok();
+    let subject = |id: &str| git(repo, &["log", "-1", "--format=%s", id], None).map(hex);
+
+    let index_tree = narrow(repo, &base, &old_index, paths)?;
+    let index = git(
+        repo,
+        &[
+            "commit-tree",
+            &index_tree,
+            "-p",
+            &base,
+            "-m",
+            &subject(&old_index)?,
+        ],
+        None,
+    )
+    .map(hex)?;
+    let work_tree = narrow(repo, &base, &stash, paths)?;
+    let message = subject(&stash)?;
+    let mut args = vec!["commit-tree", &work_tree, "-p", &base, "-p", &index];
+    if let Some(untracked) = &untracked {
+        args.extend(["-p", untracked]);
+    }
+    args.extend(["-m", &message]);
+    let trimmed = git(repo, &args, None).map(hex)?;
+
+    // Store the new stash before dropping the old one, so a failure never
+    // loses the work.
+    git(repo, &["stash", "store", "-m", &message, &trimmed], None)?;
+    if rev("stash@{1}")? != stash {
+        bail!("the stash list changed while stashing");
+    }
+    git(repo, &["stash", "drop", "-q", "stash@{1}"], None).map(drop)
+}
+
+/// The tree of commit `base` with `paths` set as they are in commit `from`:
+/// added or changed when `from` has them, deleted when it does not. Built in
+/// an index file of its own, so the real index is not touched.
+fn narrow(repo: &Path, base: &str, from: &str, paths: &[String]) -> Result<String> {
+    let index = git(repo, &["rev-parse", "--git-path", "grit-stash-index"], None)?;
+    let index = repo.join(String::from_utf8_lossy(&index).trim());
+    let _ = std::fs::remove_file(&index);
+    let index_str = index.to_string_lossy().to_string();
+    let env = [("GIT_INDEX_FILE", index_str.as_str())];
+    let result = (|| {
+        git_with_env(repo, &["read-tree", base], None, &env)?;
+        // Every entry of `from` whose path was picked. A picked path that
+        // `from` lacks is deleted, with mode 0.
+        let all = git_with_env(
+            repo,
+            &["ls-tree", "-r", "-z", "--full-tree", from],
+            None,
+            &env,
+        )?;
+        let picked: HashSet<&[u8]> = paths.iter().map(|p| p.as_bytes()).collect();
+        let mut found = HashSet::new();
+        let mut entries = Vec::new();
+        for line in all.split(|&b| b == 0) {
+            let Some(tab) = line.iter().position(|&b| b == b'\t') else {
+                continue;
+            };
+            let path = &line[tab + 1..];
+            if picked.contains(path) {
+                found.insert(path);
+                entries.extend_from_slice(line);
+                entries.push(0);
+            }
+        }
+        let zero = "0".repeat(base.len());
+        for path in paths.iter().filter(|p| !found.contains(p.as_bytes())) {
+            entries.extend(format!("0 {zero}\t{path}\0").into_bytes());
+        }
+        git_with_env(
+            repo,
+            &["update-index", "-z", "--index-info"],
+            Some(&entries),
+            &env,
+        )?;
+        git_with_env(repo, &["write-tree"], None, &env)
+            .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+    })();
+    let _ = std::fs::remove_file(&index);
+    result
 }
 
 /// `git stash apply stash@{n}`: puts the stash's changes back in the work
@@ -223,6 +375,101 @@ mod tests {
                 ("new.txt", ChangeKind::Added)
             ]
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_paths_takes_only_the_picked_files() {
+        let dir = repo("paths");
+        fs::write(dir.join("b.txt"), "1\n").unwrap();
+        fs::write(dir.join("[x].txt"), "1\n").unwrap();
+        fs::write(dir.join("x.txt"), "1\n").unwrap();
+        sh(&dir, &["add", "."]);
+        sh(&dir, &["commit", "-qm", "two"]);
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        fs::write(dir.join("b.txt"), "2\n").unwrap();
+        fs::write(dir.join("[x].txt"), "2\n").unwrap();
+        fs::write(dir.join("x.txt"), "2\n").unwrap();
+        fs::write(dir.join("new.txt"), "n\n").unwrap();
+        fs::write(dir.join("other.txt"), "o\n").unwrap();
+        // b.txt is staged; its stash keeps both its staged and work changes.
+        // a.txt is staged but not picked, so it stays staged and out of the
+        // stash.
+        sh(&dir, &["add", "a.txt", "b.txt"]);
+        fs::write(dir.join("b.txt"), "3\n").unwrap();
+        let picked = ["b.txt", "[x].txt", "new.txt"].map(String::from);
+        stash_push_paths(&dir, "some", &picked).unwrap();
+
+        let id = stashes_of(&dir)[0].target;
+        let in_stash = |spec: &str| {
+            let out = git(
+                &dir,
+                &["diff", "--name-only", &format!("{spec}^1"), spec],
+                None,
+            );
+            String::from_utf8(out.unwrap()).unwrap()
+        };
+        assert_eq!(in_stash(&id.to_string()), "[x].txt\nb.txt\n");
+        assert_eq!(in_stash(&format!("{id}^2")), "b.txt\n");
+        let staged = git(&dir, &["diff", "--cached", "--name-only"], None).unwrap();
+        assert_eq!(String::from_utf8(staged).unwrap(), "a.txt\n");
+        assert_eq!(read(&dir, "b.txt"), "1\n");
+        assert_eq!(read(&dir, "[x].txt"), "1\n");
+        assert!(!dir.join("new.txt").exists());
+        // Not picked, so untouched, even x.txt, which `[x].txt` matches as a
+        // pattern.
+        assert_eq!(read(&dir, "a.txt"), "2\n");
+        assert_eq!(read(&dir, "x.txt"), "2\n");
+        assert!(dir.join("other.txt").exists());
+        let stashes = stashes_of(&dir);
+        assert_eq!(stashes.len(), 1);
+        assert!(stashes[0].message.contains("some"), "{stashes:?}");
+
+        stash_pop(&dir, 0, stashes[0].target).unwrap();
+        assert_eq!(read(&dir, "b.txt"), "3\n");
+        assert_eq!(read(&dir, "[x].txt"), "2\n");
+        assert_eq!(read(&dir, "new.txt"), "n\n");
+        // Popping leaves a.txt staged, as it was, and does not touch it.
+        let staged = git(&dir, &["diff", "--cached", "--name-only"], None).unwrap();
+        assert_eq!(String::from_utf8(staged).unwrap(), "a.txt\n");
+        assert_eq!(read(&dir, "a.txt"), "2\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_paths_takes_a_staged_rename_and_a_staged_deletion() {
+        let dir = repo("rename");
+        fs::write(dir.join("c.txt"), "1\n").unwrap();
+        fs::write(dir.join("d.txt"), "1\n").unwrap();
+        sh(&dir, &["add", "."]);
+        sh(&dir, &["commit", "-qm", "two"]);
+        sh(&dir, &["mv", "a.txt", "b.txt"]);
+        sh(&dir, &["rm", "-q", "c.txt"]);
+        fs::write(dir.join("d.txt"), "2\n").unwrap();
+        let picked = ["b.txt", "a.txt", "c.txt"].map(String::from);
+        stash_push_paths(&dir, "", &picked).unwrap();
+
+        assert_eq!(read(&dir, "a.txt"), "1\n");
+        assert_eq!(read(&dir, "c.txt"), "1\n");
+        assert!(!dir.join("b.txt").exists());
+        let status = git(&dir, &["status", "--porcelain"], None).unwrap();
+        assert_eq!(String::from_utf8_lossy(&status), " M d.txt\n");
+
+        let id = stashes_of(&dir)[0].target;
+        stash_pop(&dir, 0, id).unwrap();
+        assert_eq!(read(&dir, "b.txt"), "1\n");
+        assert!(!dir.join("a.txt").exists());
+        assert!(!dir.join("c.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_paths_with_no_changes_fails() {
+        let dir = repo("paths-empty");
+        fs::write(dir.join("new.txt"), "n\n").unwrap();
+        assert!(stash_push_paths(&dir, "", &[]).is_err());
+        assert!(stash_push_paths(&dir, "", &["a.txt".to_string()]).is_err());
+        assert!(stashes_of(&dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
