@@ -27,7 +27,7 @@ const THUMBNAIL_SIZE: u32 = 512;
 
 /// A file the pane can preview: the repo it is in, its path, and where its
 /// two versions are.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewFile {
     pub repo: PathBuf,
     pub path: String,
@@ -129,7 +129,12 @@ impl DiffView {
         file: Option<PreviewFile>,
         cx: &mut Context<Self>,
     ) {
-        self.title = title.into();
+        let title = title.into();
+        if file.is_some() && file == self.file && title == self.title {
+            self.update(diff, cx);
+            return;
+        }
+        self.title = title;
         let binary = matches!(diff, Ok(FileDiff::Binary));
         match diff {
             Ok(diff) => {
@@ -155,6 +160,27 @@ impl DiffView {
             self.load_preview(cx);
         }
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// The same file read again, as when it changed on disk: keep the scroll
+    /// and the Diff / Preview choice, and redraw only when something changed.
+    fn update(&mut self, diff: Result<FileDiff, String>, cx: &mut Context<Self>) {
+        let (diff, error) = match diff {
+            Ok(diff) => (Some(diff), None),
+            Err(err) => (None, Some(SharedString::from(err))),
+        };
+        // A binary file's diff says nothing about its content.
+        let binary = matches!(diff, Some(FileDiff::Binary));
+        if diff == self.diff && error == self.error && !binary {
+            return;
+        }
+        self.diff = diff;
+        self.error = error;
+        if self.mode == Mode::Preview {
+            // The old preview stays until the new one is ready.
+            self.load_preview(cx);
+        }
         cx.notify();
     }
 

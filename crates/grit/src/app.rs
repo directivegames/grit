@@ -1080,9 +1080,19 @@ impl GritApp {
             if self.selected.as_ref() != Some(&path) {
                 self.previous = self.selected.replace(path);
             }
+            self.watch_selected(cx);
             cx.notify();
         }
         true
+    }
+
+    /// Only the repo on show watches its work folder, also while the window
+    /// is behind an editor: that is when files are saved.
+    fn watch_selected(&mut self, cx: &mut Context<Self>) {
+        for (path, view) in &self.views {
+            let on = self.selected.as_ref() == Some(path);
+            view.update(cx, |view, cx| view.watch_work_folder(on, cx));
+        }
     }
 
     fn refresh_selected(&mut self, cx: &mut Context<Self>) {
