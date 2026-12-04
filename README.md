@@ -27,6 +27,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 
 - **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
 - **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Your hooks and signing run as they do in a terminal.
+- **Hunks and lines:** stage, unstage or discard one hunk of a file with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff. Esc drops the picks.
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
@@ -85,7 +86,7 @@ Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/
 
 ## Not there yet
 
-Side-by-side diffs, staging single hunks or lines, applying stashes, and signed builds.
+Side-by-side diffs, picking lines of new, deleted or renamed files, applying stashes, and signed builds.
 
 The theme colours are copied from each theme's VS Code theme file; thanks to their authors.
 
