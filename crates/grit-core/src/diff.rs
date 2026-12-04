@@ -88,6 +88,26 @@ pub fn commit_details(repo_path: &Path, id: ObjectId) -> Result<CommitDetails> {
     };
     let changes = repo.diff_tree_to_tree(old_tree.as_ref(), &new_tree, None)?;
     let mut files: Vec<FileChange> = changes.into_iter().filter_map(file_change).collect();
+    // A stash made with untracked files keeps them in a third parent with no
+    // parent of its own. They are part of the stash, so list them as added.
+    if let [_, _, untracked] = parents[..] {
+        let untracked = repo.find_commit(untracked)?;
+        let is_stash = untracked.parent_ids().next().is_none()
+            && untracked
+                .message_raw_sloppy()
+                .starts_with(b"untracked files on ");
+        if is_stash {
+            let added = repo.diff_tree_to_tree(None, &untracked.tree()?, None)?;
+            let seen: std::collections::HashSet<String> =
+                files.iter().map(|f| f.path.clone()).collect();
+            files.extend(
+                added
+                    .into_iter()
+                    .filter_map(file_change)
+                    .filter(|f| !seen.contains(&f.path)),
+            );
+        }
+    }
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(CommitDetails {
