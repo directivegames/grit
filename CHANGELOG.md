@@ -3,6 +3,15 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.9 (2026-12-04)
+
+- grit fetches in the background: pinned repos every 5 minutes, the others every 30, counted from the last fetch from anywhere. It never asks for a password; a remote that needs one waits until you fetch it yourself.
+- The repo list and the refs tree show the commits to pull and push, such as `↓2 ↑1`.
+- Ctrl+Left and Ctrl+Right (⌘ on macOS) move the keys between the repo list, the refs and Local changes or Commits. Ctrl+Up and Ctrl+Down move in the repo list and the refs like Up and Down. Space no longer hides the repo list.
+- Worktrees have rows of their own right after their repo, not folded under it.
+- HTML previews show the page's inline SVG drawings, in the page's colours.
+- A file over 10 MB shows "Too large to diff here" instead of freezing grit, and very long lines are cut short.
+
 ## 0.6.8 (2026-12-04)
 
 - grit checks for a new release every 5 minutes while it runs.
