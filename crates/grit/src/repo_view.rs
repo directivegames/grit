@@ -43,6 +43,8 @@ use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
 use crate::terminal_view::{TerminalEvent, TerminalView};
 
+mod conflicts;
+
 /// A git command that talks to a remote, run from the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteOp {
@@ -471,12 +473,16 @@ impl RepoView {
     fn ensure_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes.is_none() {
             let changes = cx.new(|cx| ChangesPanel::new(self.path.clone(), window, cx));
-            self._subscriptions.push(cx.subscribe(
+            self._subscriptions.push(cx.subscribe_in(
                 &changes,
-                |this, _, event: &ChangesEvent, cx| match event {
+                window,
+                |this, _, event: &ChangesEvent, window, cx| match event {
                     ChangesEvent::Committed => this.reload_history(cx),
                     ChangesEvent::FileSelected => cx.notify(),
                     ChangesEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
+                    ChangesEvent::Resolve(how, paths) => {
+                        this.on_resolve(*how, paths.clone(), window, cx)
+                    }
                 },
             ));
             self._subscriptions.push(cx.subscribe(
@@ -2794,6 +2800,9 @@ impl RepoView {
                 .child("Select a changed file to see its diff.")
                 .into_any_element();
         };
+        if changes.read(cx).selection_conflicted() {
+            return self.render_conflict_pane(&changes, focused, cx);
+        }
         // The buttons act on every picked file, not only the one shown.
         let count = changes.read(cx).marked_count().max(1);
         let files = if count == 1 {
@@ -2944,7 +2953,7 @@ impl Render for RepoView {
                     .changes
                     .clone()
                     .map_or_else(|| div().into_any_element(), |c| c.into_any_element());
-                h_resizable("local-split")
+                let split = h_resizable("local-split")
                     .on_resize(prefs::remember(&[("changes", 0)]))
                     .child(
                         resizable_panel()
@@ -2964,7 +2973,11 @@ impl Render for RepoView {
                             cx,
                         ),
                         cx,
-                    )))
+                    )));
+                v_flex()
+                    .size_full()
+                    .children(self.render_conflict_banner(cx))
+                    .child(div().flex_1().min_h_0().child(split))
                     .into_any_element()
             }
         };

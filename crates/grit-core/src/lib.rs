@@ -1,6 +1,7 @@
 //! grit's git and storage layer. Knows nothing about the UI.
 
 pub mod branch;
+pub mod conflict;
 pub mod diff;
 pub mod file_history;
 pub mod graph;

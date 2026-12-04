@@ -29,6 +29,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 - **Commit actions:** right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
 - **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Your hooks and signing run as they do in a terminal.
 - **Hunks and lines:** stage, unstage or discard one hunk of a file with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff. Esc drops the picks.
+- **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
@@ -89,7 +90,8 @@ Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/
 
 ## Not there yet
 
-Side-by-side diffs, picking lines of new, deleted or renamed files, and signed builds.\n
+Side-by-side diffs, picking lines of new, deleted or renamed files, and signed builds.
+
 The theme colours are copied from each theme's VS Code theme file; thanks to their authors.
 
 ## Building from source

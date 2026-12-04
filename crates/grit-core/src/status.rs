@@ -380,6 +380,11 @@ pub fn local_diff(repo: &Path, entry: &StatusEntry, staged: bool) -> Result<File
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--unified=3", "-M"];
     if staged {
         args.push("--cached");
+    } else if entry.state == FileState::Conflicted && has_head(repo) {
+        // A conflict has no single staged side to compare with, and git's
+        // combined diff is hard to read: show the file, markers and all,
+        // against the last commit.
+        args.push("HEAD");
     }
     args.push("--");
     if let Some(old) = &entry.old_path {
