@@ -193,13 +193,18 @@ impl RefsPanel {
         this
     }
 
-    /// Reads the refs again, for example after a fetch or a commit.
+    /// Gives the keys to the refs tree, for Tab.
+    pub fn focus_tree(&self, window: &mut Window, cx: &mut App) {
+        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+    }
+
     /// Puts the keys in the filter box.
     pub fn focus_filter(&self, window: &mut Window, cx: &mut App) {
         let handle = self.filter.focus_handle(cx);
         window.focus(&handle, cx);
     }
 
+    /// Reads the refs again, for example after a fetch or a commit.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
         let task = cx.background_spawn(async move {

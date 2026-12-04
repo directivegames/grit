@@ -1364,6 +1364,29 @@ impl RepoView {
         }
     }
 
+    /// Whether the keys are somewhere in the refs panel, for Tab.
+    pub fn refs_have_focus(&self, window: &Window, cx: &App) -> bool {
+        self.refs
+            .as_ref()
+            .is_some_and(|refs| refs.read(cx).frame.contains_focused(window, cx))
+    }
+
+    /// Gives the keys to the refs tree. Returns false while there is no refs
+    /// panel yet.
+    pub fn focus_refs(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(refs) = &self.refs else {
+            return false;
+        };
+        refs.update(cx, |refs, cx| refs.focus_tree(window, cx));
+        true
+    }
+
+    /// Gives the keys to the open tab's list.
+    pub fn focus_main(&self, window: &mut Window, cx: &mut App) {
+        let handle = self.main_focus(cx);
+        window.focus(&handle, cx);
+    }
+
     /// Puts the keys in the filter above the refs.
     pub fn focus_refs_filter(&self, window: &mut Window, cx: &mut App) {
         if let Some(refs) = &self.refs {

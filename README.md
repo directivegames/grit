@@ -57,6 +57,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+Shift+F, L, R, P | Fetch, Pull, Rebase, Push (Push asks first) |
 | Ctrl+P | Go to a repo: type part of its name, Enter opens the first match |
 | Ctrl+F | Filter the repo list, or the refs when a repo has the focus |
+| Tab, Shift+Tab | Next or previous panel: the repo list, the refs, then Local changes or Commits |
 | Ctrl+Tab | Back to the repo you had open before |
 | Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
@@ -64,7 +65,6 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Delete | Discard the picked files, or remove the picked repo, branch, tag or remote (asks first) |
 | Ctrl+Enter | Commit |
 | F5 | Read the repo again |
-| Space | Hide or show the repo list, when you are not typing |
 | Ctrl+Shift+H | Hide or show submodules |
 | Ctrl+Shift+T | Themes |
 | Ctrl+Shift+E | Show the repo in Explorer (Finder on macOS) |
@@ -73,7 +73,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+` | Show or hide the terminal |
 | Ctrl+/ | The list of shortcuts |
 
-In the terminal, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to the shell.
+In the terminal, Tab, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to the shell.
 
 ## Updates
 

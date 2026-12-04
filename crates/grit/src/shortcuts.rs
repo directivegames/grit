@@ -26,6 +26,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Go to a repo: filter the list, Enter opens the first",
             ),
             ("Ctrl+F", "Filter the repo list or the refs"),
+            (
+                "Tab, Shift+Tab",
+                "Next or previous panel: repos, refs, changes or commits",
+            ),
             ("Ctrl+Tab", "Back to the repo open before"),
             (
                 "Ctrl+1, Ctrl+2",
@@ -49,7 +53,6 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         "View",
         &[
             ("F5", "Read the repo again"),
-            ("Space", "Hide or show the repo list, when not typing"),
             ("Ctrl+Shift+H", "Hide or show submodules"),
             ("Ctrl+Shift+T", "Themes"),
             ("Ctrl+Shift+E", crate::app::REVEAL),

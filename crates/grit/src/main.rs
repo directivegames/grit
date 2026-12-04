@@ -67,6 +67,7 @@ fn main() {
         .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            app::bind_keys(cx);
             prefs::init(Settings::file_for(&app::library_file()), cx);
             // grit draws its own title bar (see `app.rs`), so the system's
             // takes no room. The title still names the window in the taskbar.

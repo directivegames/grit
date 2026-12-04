@@ -118,7 +118,8 @@ pub struct GritApp {
     /// The list under the theme button, and whether it is open.
     theme_picker: Entity<ThemePicker>,
     theme_open: bool,
-    /// The repo list is hidden; Space shows it again.
+    /// The repo list is hidden. Ctrl+P and Tab show it again, and Space
+    /// while `SPACE_HIDES_REPO_LIST` is on.
     hide_sidebar: bool,
     /// What had the keys before Space showed the repo list, to have them
     /// again when it hides.
@@ -128,6 +129,24 @@ pub struct GritApp {
     _save_place: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
+
+actions!(grit, [NextPanel, PreviousPanel]);
+
+/// Tab and Shift+Tab move between the panels. They are key bindings, not
+/// key listeners, because GPUI Kit binds Tab to its own focus order and
+/// bindings run before listeners. The shell keeps Tab for completion, and
+/// a multi-line text box for indenting.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", NextPanel, Some("GritApp && !Terminal")),
+        KeyBinding::new("shift-tab", PreviousPanel, Some("GritApp && !Terminal")),
+    ]);
+}
+
+/// Whether Space hides and shows the repo list. Off for now: Tab moves
+/// between the panels instead. With it off, the list always shows, even if
+/// it was hidden when grit last closed.
+const SPACE_HIDES_REPO_LIST: bool = false;
 
 /// How long the repo list takes to slide in or out.
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(220);
@@ -237,7 +256,7 @@ impl GritApp {
             tree,
             pinned_tab: settings.pinned_tab,
             hide_submodules: settings.hide_submodules,
-            hide_sidebar: settings.hide_sidebar,
+            hide_sidebar: settings.hide_sidebar && SPACE_HIDES_REPO_LIST,
             focus_before_list: None,
             sidebar_slide: None,
             sidebar_focus: cx.focus_handle(),
@@ -723,6 +742,74 @@ impl GritApp {
         true
     }
 
+    /// Tab or Shift+Tab. The open theme list keeps GPUI Kit's own order.
+    fn on_panel_key(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.theme_open {
+            cx.propagate();
+            return;
+        }
+        let view = self
+            .selected
+            .as_ref()
+            .and_then(|p| self.views.get(p))
+            .cloned();
+        self.cycle_focus(back, view.as_ref(), window, cx);
+    }
+
+    /// Gives the keys to the next panel, in the order repo list, refs, then
+    /// Local changes or Commits, and round again; `back` goes the other
+    /// way. Without an open repo, the repo list keeps them.
+    fn cycle_focus(
+        &mut self,
+        back: bool,
+        view: Option<&Entity<RepoView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const PANELS: usize = 3;
+        // Keys anywhere else in the repo, such as in the commit box or on a
+        // header button, count as the tab beside the refs.
+        let now = if self.sidebar_frame.contains_focused(window, cx) {
+            Some(0)
+        } else if view.is_some_and(|v| v.read(cx).refs_have_focus(window, cx)) {
+            Some(1)
+        } else if view.is_some() && window.focused(cx).is_some_and(|h| h != self.focus) {
+            Some(2)
+        } else {
+            None
+        };
+        // From nowhere, Tab starts at the repo list and Shift+Tab at the
+        // tab beside the refs.
+        let mut next = match now {
+            Some(now) if back => (now + PANELS - 1) % PANELS,
+            Some(now) => (now + 1) % PANELS,
+            None if back => 2,
+            None => 0,
+        };
+        let Some(view) = view else {
+            self.show_list(window, cx);
+            return;
+        };
+        // A repo whose refs are still loading has no refs panel to visit.
+        if next == 1 && !view.update(cx, |v, cx| v.focus_refs(window, cx)) {
+            next = if back { 0 } else { 2 };
+        }
+        match next {
+            0 => self.show_list(window, cx),
+            2 => view.update(cx, |v, cx| v.focus_main(window, cx)),
+            _ => {}
+        }
+    }
+
+    /// Gives the keys to the repo list, showing it first if it is hidden.
+    fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hide_sidebar {
+            self.set_hide_sidebar(false, window, cx);
+        } else {
+            self.focus_list(window, cx);
+        }
+    }
+
     /// Puts the keys in the filter above the repo list, its text selected,
     /// so typing a name and Enter opens that repo.
     fn focus_repo_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1062,10 +1149,14 @@ impl GritApp {
         if self.hide_sidebar { 1. - eased } else { eased }
     }
 
-    /// Space shows or hides the repo list. It comes after the views have had
-    /// the key, so a view that uses Space itself can stop it first. In a
-    /// text box or the terminal it types a space.
+    /// Space shows or hides the repo list, while `SPACE_HIDES_REPO_LIST` is
+    /// on. It comes after the views have had the key, so a view that uses
+    /// Space itself can stop it first. In a text box or the terminal it
+    /// types a space.
     fn on_space(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !SPACE_HIDES_REPO_LIST {
+            return;
+        }
         let keys = &event.keystroke;
         let m = keys.modifiers;
         if keys.key != "space" || m.control || m.alt || m.shift || m.platform || m.function {
@@ -1700,6 +1791,13 @@ impl Render for GritApp {
             .flex_1()
             .min_h_0()
             .track_focus(&self.focus)
+            .key_context("GritApp")
+            .on_action(
+                cx.listener(|this, _: &NextPanel, window, cx| this.on_panel_key(false, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PreviousPanel, window, cx| {
+                this.on_panel_key(true, window, cx)
+            }))
             .capture_key_down(cx.listener(Self::on_app_key))
             .on_key_down(cx.listener(Self::on_space))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
