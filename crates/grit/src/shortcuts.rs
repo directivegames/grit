@@ -25,7 +25,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Ctrl+P",
                 "Go to a repo: filter the list, Enter opens the first",
             ),
-            ("Ctrl+F", "Filter the repo list or the refs"),
+            (
+                "Ctrl+F",
+                "Search the commits from the commit list, else filter the repos or refs",
+            ),
             (
                 "Ctrl+Left, Ctrl+Right",
                 "Panel to the left or right: repos, refs, changes or commits",
