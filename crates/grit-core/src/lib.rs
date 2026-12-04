@@ -9,6 +9,7 @@ pub mod graph;
 pub mod inline_svg;
 pub mod library;
 pub mod patch;
+pub mod pick;
 pub mod preview;
 pub mod refs;
 pub mod remote;

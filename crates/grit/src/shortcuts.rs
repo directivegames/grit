@@ -53,6 +53,20 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Commits",
+        &[
+            (
+                "Ctrl-click, Shift-click",
+                "Pick one more commit, or a range",
+            ),
+            (
+                "Shift+Up, Shift+Down",
+                "Make the picked range longer or shorter",
+            ),
+            ("Ctrl+C", "Copy the picked commits' hashes and messages"),
+        ],
+    ),
+    (
         "View",
         &[
             ("F5", "Read the repo again"),

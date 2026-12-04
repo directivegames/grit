@@ -166,6 +166,38 @@ pub fn commit_message(path: &Path, id: gix::ObjectId) -> Result<String> {
     Ok(commit.message_raw_sloppy().to_string())
 }
 
+/// What to copy of the picked commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyText {
+    /// Their full hashes, one per line.
+    Hashes,
+    /// Each one's full hash on a line, then its whole message, with
+    /// `COPY_SEPARATOR` between commits.
+    HashesAndMessages,
+}
+
+/// The line between commits when their messages are copied, so a long
+/// message with empty lines of its own does not run into the next commit.
+pub const COPY_SEPARATOR: &str = "----------------------------------------";
+
+/// The text to put on the clipboard for commits `ids`, in the order given.
+pub fn copy_text(path: &Path, ids: &[gix::ObjectId], what: CopyText) -> Result<String> {
+    if what == CopyText::Hashes {
+        let hashes: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        return Ok(hashes.join("\n"));
+    }
+    let repo = gix::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut parts = Vec::with_capacity(ids.len());
+    for id in ids {
+        let commit = repo
+            .find_commit(*id)
+            .with_context(|| format!("cannot read commit {id} in {}", path.display()))?;
+        let message = commit.message_raw_sloppy().to_string();
+        parts.push(format!("{id}\n{}", message.trim_end()));
+    }
+    Ok(parts.join(&format!("\n\n{COPY_SEPARATOR}\n\n")))
+}
+
 /// The walk's start points, and the ref labels for each commit.
 type Labels = HashMap<gix::ObjectId, Vec<RefLabel>>;
 
@@ -220,4 +252,61 @@ pub(crate) fn ref_labels(repo: &gix::Repository) -> Result<(Vec<gix::ObjectId>, 
     tips.sort();
     tips.dedup();
     Ok((tips, labels))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(repo: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn copy_text_gives_hashes_or_hashes_and_messages_with_a_line_between_commits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q"]);
+        git(repo, &["config", "user.name", "Grit Test"]);
+        git(repo, &["config", "user.email", "grit@example.com"]);
+        git(repo, &["config", "commit.gpgsign", "false"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "First"]);
+        let first = git(repo, &["rev-parse", "HEAD"]);
+        git(
+            repo,
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "Second",
+                "-m",
+                "More about it.",
+            ],
+        );
+        let second = git(repo, &["rev-parse", "HEAD"]);
+        let ids: Vec<gix::ObjectId> = [&second, &first]
+            .iter()
+            .map(|h| gix::ObjectId::from_hex(h.as_bytes()).unwrap())
+            .collect();
+        assert_eq!(
+            copy_text(repo, &ids, CopyText::Hashes).unwrap(),
+            format!("{second}\n{first}")
+        );
+        assert_eq!(
+            copy_text(repo, &ids, CopyText::HashesAndMessages).unwrap(),
+            format!("{second}\nSecond\n\nMore about it.\n\n{COPY_SEPARATOR}\n\n{first}\nFirst")
+        );
+        assert_eq!(
+            copy_text(repo, &ids[1..], CopyText::HashesAndMessages).unwrap(),
+            format!("{first}\nFirst")
+        );
+    }
 }

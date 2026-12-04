@@ -29,7 +29,8 @@ use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::branch::ResetMode;
 use grit_core::file_history::{self, FileCommit};
-use grit_core::repo::{self, CommitRow, RefKind};
+use grit_core::pick::Picks;
+use grit_core::repo::{self, CommitRow, CopyText, RefKind};
 use grit_core::search::{self, Query};
 use grit_core::watch::{self, GitWatcher, WorkWatcher};
 use grit_core::{branch, remote, stash, submodule};
@@ -82,8 +83,7 @@ enum CommitAction {
     Revert,
     Reset(ResetMode),
     CheckOut,
-    CopyHash,
-    CopyMessage,
+    Copy(CopyText),
 }
 
 /// What the right-click menu of one commit row needs to know.
@@ -232,7 +232,10 @@ pub struct RepoView {
     dragged_graph: Option<Pixels>,
     loading: bool,
     error: Option<SharedString>,
+    /// The commit row shown in the pane below.
     selected: Option<usize>,
+    /// The picked commits: the selected one, and more with Ctrl or Shift.
+    picks: Picks<ObjectId>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     /// The frames of the panels this view draws itself, the commits and the
@@ -347,6 +350,7 @@ impl RepoView {
             loading: true,
             error: None,
             selected: None,
+            picks: Picks::default(),
             scroll: UniformListScrollHandle::new(),
             page: Page::Commits,
             page_settled: false,
@@ -524,6 +528,7 @@ impl RepoView {
         self.search._task = None;
         self.search.running = self.searching();
         self.selected = None;
+        self.picks.clear();
         self.pending_jump = None;
         self.loading = true;
         self.error = None;
@@ -639,6 +644,7 @@ impl RepoView {
             return;
         }
         self.selected = None;
+        self.picks.clear();
         self.pending_jump = self.loading.then_some(id);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
@@ -1354,26 +1360,14 @@ impl RepoView {
         let Some(row) = self.commits.get(ix) else {
             return;
         };
-        let (id, target, short) = (row.id, row.id.to_string(), row.short_id.clone());
+        let (target, short) = (row.id.to_string(), row.short_id.clone());
         let merge = row.graph.merge;
         let head = self
             .head_branch(cx)
             .unwrap_or_else(|| "the detached HEAD".into());
         let view = cx.entity().downgrade();
         match action {
-            CommitAction::CopyHash => {
-                cx.write_to_clipboard(ClipboardItem::new_string(target));
-            }
-            CommitAction::CopyMessage => {
-                let path = self.path.clone();
-                let task = cx.background_spawn(async move { repo::commit_message(&path, id) });
-                cx.spawn(async move |_, cx| {
-                    if let Ok(message) = task.await {
-                        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
-                    }
-                })
-                .detach();
-            }
+            CommitAction::Copy(what) => self.copy_commits(Some(ix), what, cx),
             CommitAction::CherryPick => {
                 let done = format!("Cherry-picked {short} onto {head}");
                 self.run_git(None, done.into(), cx, move |path| {
@@ -1791,10 +1785,84 @@ impl RepoView {
         let Some(id) = self.commits.get(ix).map(|row| row.id) else {
             return;
         };
+        self.picks.only(id);
+        self.show_row(ix, cx);
+    }
+
+    /// Shows commit row `ix` in the pane below without changing the picks.
+    fn show_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.commits.get(ix).map(|row| row.id) else {
+            return;
+        };
         self.selected = Some(ix);
         self.reveal(ix, ScrollStrategy::Nearest);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
+    }
+
+    /// A click on commit row `ix`: alone it picks only that commit, with
+    /// Ctrl or Cmd it adds or takes it off, and with Shift it picks the
+    /// range from the last click.
+    fn click_row(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let Some(id) = self.commits.get(ix).map(|row| row.id) else {
+            return;
+        };
+        if modifiers.shift {
+            let shown = self.shown_ids();
+            self.picks.range(&id, shown);
+            self.show_row(ix, cx);
+        } else if modifiers.control || modifiers.platform {
+            if self.picks.toggle(id) {
+                self.show_row(ix, cx);
+            } else if let Some(&other) = self.picks.in_order(self.shown_ids()).first() {
+                // Keep showing a picked commit.
+                if let Some(other) = self.commits.iter().position(|row| row.id == other) {
+                    self.show_row(other, cx);
+                }
+            } else {
+                cx.notify();
+            }
+        } else {
+            self.select(ix, cx);
+        }
+    }
+
+    /// The ids of the commits the list shows, in list order.
+    fn shown_ids(&self) -> Vec<ObjectId> {
+        (0..self.shown_rows())
+            .filter_map(|pos| self.row_at(pos).map(|ix| self.commits[ix].id))
+            .collect()
+    }
+
+    /// The commits a menu on row `ix` acts on, in list order: every picked
+    /// one if `ix` is picked, else only `ix`. With no row, the picked ones.
+    fn picked_for(&self, ix: Option<usize>) -> Vec<ObjectId> {
+        match ix.and_then(|ix| self.commits.get(ix)) {
+            Some(row) if !self.picks.contains(&row.id) => vec![row.id],
+            _ => self.picks.in_order(self.commits.iter().map(|row| row.id)),
+        }
+    }
+
+    /// Puts the hashes or messages of the commits `picked_for(ix)` gives on
+    /// the clipboard. Messages are read off the UI thread.
+    fn copy_commits(&mut self, ix: Option<usize>, what: CopyText, cx: &mut Context<Self>) {
+        let ids = self.picked_for(ix);
+        if ids.is_empty() {
+            return;
+        }
+        let path = self.path.clone();
+        let task = cx.background_spawn(async move { repo::copy_text(&path, &ids, what) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Err(err) => {
+                    this.notice = Some((format!("{err:#}").into(), true));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The tab to show before the status is read: a guess from the window's
@@ -2247,8 +2315,33 @@ impl RepoView {
             self.clear_search(window, cx);
             return;
         }
+        let m = &event.keystroke.modifiers;
+        if key == "c" && (m.control || m.platform) && !m.alt && !m.shift {
+            cx.stop_propagation();
+            self.copy_commits(None, CopyText::HashesAndMessages, cx);
+            return;
+        }
         let len = self.shown_rows();
         let at = self.selected.and_then(|ix| self.shown_position(ix));
+        // Shift with Up or Down makes the picked range longer or shorter.
+        if m.shift
+            && (key == "up" || key == "down")
+            && let Some(at) = at
+        {
+            cx.stop_propagation();
+            let next = if key == "up" {
+                at.checked_sub(1)
+            } else {
+                Some(at + 1)
+            };
+            if let Some(ix) = next.and_then(|pos| self.row_at(pos)) {
+                let id = self.commits[ix].id;
+                let shown = self.shown_ids();
+                self.picks.range(&id, shown);
+                self.show_row(ix, cx);
+            }
+            return;
+        }
         // Up on the top row goes back to the search box, as in the refs.
         if key == "up" && (at == Some(0) || (at.is_none() && self.searching())) {
             cx.stop_propagation();
@@ -2499,7 +2592,7 @@ impl RepoView {
             .filter_map(|pos| self.row_at(pos))
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
             .map(|(ix, row)| {
-                let selected = self.selected == Some(ix);
+                let selected = self.picks.contains(&row.id);
                 let ring_fill = if selected {
                     selection
                 } else {
@@ -2514,10 +2607,25 @@ impl RepoView {
                     .text_sm()
                     .when(selected, |el| el.bg(selection))
                     .when(!selected, |el| el.hover(|style| style.bg(theme.list_hover)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
-                        this.select(ix, cx);
+                        this.click_row(ix, event.modifiers(), cx);
                     }))
+                    // A right-click on a row that is not picked picks it
+                    // alone, so the menu acts on what it shows.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.focus, cx);
+                            let picked = this
+                                .commits
+                                .get(ix)
+                                .is_some_and(|r| this.picks.contains(&r.id));
+                            if !picked {
+                                this.select(ix, cx);
+                            }
+                        }),
+                    )
                     .context_menu({
                         let view = view.clone();
                         let info = CommitMenu {
@@ -2529,6 +2637,20 @@ impl RepoView {
                             detached_here: row.head && detached,
                         };
                         move |menu, window, cx| {
+                            let picked = view
+                                .upgrade()
+                                .map_or(1, |v| v.read(cx).picked_for(Some(ix)).len());
+                            if picked > 1 {
+                                let copy = |label: String, what| {
+                                    info.item(label, CommitAction::Copy(what))
+                                };
+                                return menu
+                                    .item(copy(
+                                        format!("Copy {picked} hashes and messages"),
+                                        CopyText::HashesAndMessages,
+                                    ))
+                                    .item(copy(format!("Copy {picked} hashes"), CopyText::Hashes));
+                            }
                             let (tag_view, branch_view) = (view.clone(), view.clone());
                             let reset = info.clone();
                             let revert = if info.merge {
@@ -2586,8 +2708,13 @@ impl RepoView {
                                 },
                             )
                             .separator()
-                            .item(info.item("Copy commit hash", CommitAction::CopyHash))
-                            .item(info.item("Copy message", CommitAction::CopyMessage))
+                            .item(info.item(
+                                "Copy hash and message",
+                                CommitAction::Copy(CopyText::HashesAndMessages),
+                            ))
+                            .item(
+                                info.item("Copy commit hash", CommitAction::Copy(CopyText::Hashes)),
+                            )
                         }
                     })
                     .when(!searching, |el| {
