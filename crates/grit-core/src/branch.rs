@@ -461,6 +461,9 @@ mod tests {
         checkout(repo, "feature").unwrap();
         let picked = commit_file(repo, "b.txt", "b\n", "add b");
         checkout(repo, "main").unwrap();
+        // Give main its own commit. Picked onto the same parent within the
+        // same second, git would make a commit identical to `picked`.
+        commit_file(repo, "c.txt", "c\n", "add c");
 
         cherry_pick(repo, &picked).unwrap();
         assert!(repo.join("b.txt").exists());
