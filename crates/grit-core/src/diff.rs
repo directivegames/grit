@@ -11,6 +11,11 @@ use gix::object::tree::diff::ChangeDetached;
 const CONTEXT: u32 = 3;
 /// Files with more lines than this, on either side, are not diffed.
 const MAX_LINES: usize = 100_000;
+/// Files bigger than this, on either side, are not read or diffed.
+pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// Lines longer than this, in characters, are cut short when shown: laying
+/// out one huge line, such as in minified code, stalls the window.
+const MAX_LINE_CHARS: usize = 4000;
 /// Git looks this far into a file for a NUL byte to call it binary.
 const BINARY_PROBE: usize = 8000;
 
@@ -193,9 +198,26 @@ pub enum FileDiff {
     },
     Binary,
     Submodule,
-    TooLarge {
-        lines: usize,
-    },
+    /// Too big to diff here, with how big, such as `120000 lines` or `377 MB`.
+    TooLarge(String),
+}
+
+/// A file size for people: `377 MB`, `12 KB`.
+pub fn size_text(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    if bytes >= MB {
+        format!("{} MB", bytes / MB)
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
+/// `text` as a diff shows it: cut short, with `…`, past [`MAX_LINE_CHARS`].
+pub fn shown_line(text: &str) -> String {
+    match text.char_indices().nth(MAX_LINE_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 /// The unified diff of one file from [`CommitDetails::files`].
@@ -205,6 +227,17 @@ pub fn file_diff(repo_path: &Path, change: &FileChange) -> Result<FileDiff> {
     }
     let repo =
         gix::open(repo_path).with_context(|| format!("cannot open {}", repo_path.display()))?;
+    let size = |id: ObjectId| -> Result<u64> {
+        if id.is_null() {
+            Ok(0)
+        } else {
+            Ok(repo.find_header(id)?.size())
+        }
+    };
+    let biggest = size(change.old_id)?.max(size(change.new_id)?);
+    if biggest > MAX_BYTES {
+        return Ok(FileDiff::TooLarge(size_text(biggest)));
+    }
     let read = |id: ObjectId| -> Result<Vec<u8>> {
         if id.is_null() {
             Ok(Vec::new())
@@ -223,6 +256,10 @@ pub fn diff_bytes(old: &[u8], new: &[u8]) -> FileDiff {
     if is_binary(old) || is_binary(new) {
         return FileDiff::Binary;
     }
+    let bytes = old.len().max(new.len()) as u64;
+    if bytes > MAX_BYTES {
+        return FileDiff::TooLarge(size_text(bytes));
+    }
     let old = String::from_utf8_lossy(old);
     let new = String::from_utf8_lossy(new);
     // `InternedInput` splits text into lines the same way, ending included.
@@ -230,14 +267,14 @@ pub fn diff_bytes(old: &[u8], new: &[u8]) -> FileDiff {
     let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
     let biggest = old_lines.len().max(new_lines.len());
     if biggest > MAX_LINES {
-        return FileDiff::TooLarge { lines: biggest };
+        return FileDiff::TooLarge(format!("{biggest} lines"));
     }
 
     let input = InternedInput::new(old.as_ref(), new.as_ref());
     let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
     let hunks: Vec<_> = diff.hunks().collect();
 
-    let strip = |line: &str| line.trim_end_matches(['\n', '\r']).to_string();
+    let strip = |line: &str| shown_line(line.trim_end_matches(['\n', '\r']));
     let mut lines = Vec::new();
     let mut i = 0;
     while i < hunks.len() {
@@ -340,6 +377,23 @@ mod tests {
 
     fn numbered(range: std::ops::RangeInclusive<u32>) -> String {
         range.map(|n| format!("{n}\n")).collect()
+    }
+
+    #[test]
+    fn huge_files_are_not_diffed_and_long_lines_are_cut() {
+        let big = vec![b'x'; MAX_BYTES as usize + 1];
+        assert_eq!(diff_bytes(b"", &big), FileDiff::TooLarge("10 MB".into()));
+
+        let long = "y".repeat(MAX_LINE_CHARS + 10);
+        let FileDiff::Text { lines, .. } = diff_bytes(b"", long.as_bytes()) else {
+            panic!("a long line is still text");
+        };
+        let shown = &lines.last().unwrap().text;
+        assert_eq!(shown.chars().count(), MAX_LINE_CHARS + 1);
+        assert!(shown.ends_with('…'));
+        assert_eq!(shown_line("short"), "short");
+        assert_eq!(size_text(377 * 1024 * 1024 + 5), "377 MB");
+        assert_eq!(size_text(1500), "2 KB");
     }
 
     #[test]

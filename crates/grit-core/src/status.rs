@@ -363,9 +363,19 @@ pub fn local_diff(repo: &Path, entry: &StatusEntry, staged: bool) -> Result<File
         if file.is_dir() {
             return Ok(FileDiff::Submodule);
         }
+        // Read nothing that is too big to show.
+        let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+        if size > crate::diff::MAX_BYTES {
+            return Ok(FileDiff::TooLarge(crate::diff::size_text(size)));
+        }
         let data =
             std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
         return Ok(diff_bytes(b"", &data));
+    }
+    // A big file in the work folder: skip asking git for a diff as big.
+    let size = std::fs::metadata(repo.join(&entry.path)).map_or(0, |m| m.len());
+    if size > crate::diff::MAX_BYTES {
+        return Ok(FileDiff::TooLarge(crate::diff::size_text(size)));
     }
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--unified=3", "-M"];
     if staged {
@@ -436,7 +446,7 @@ pub fn parse_unified(text: &str) -> FileDiff {
             kind,
             old_no: o,
             new_no: n,
-            text: text.to_string(),
+            text: crate::diff::shown_line(text),
         });
     }
     FileDiff::Text {

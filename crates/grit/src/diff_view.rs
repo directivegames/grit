@@ -264,8 +264,8 @@ impl DiffView {
             (None, Some(FileDiff::Submodule)) => {
                 note("Submodule or nested repo.".into(), theme.muted_foreground)
             }
-            (None, Some(FileDiff::TooLarge { lines })) => note(
-                format!("Too large to diff here: {lines} lines."),
+            (None, Some(FileDiff::TooLarge(size))) => note(
+                format!("Too large to diff here: {size}."),
                 theme.muted_foreground,
             ),
             (None, Some(FileDiff::Text { lines, .. })) if lines.is_empty() => {
