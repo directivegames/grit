@@ -20,6 +20,7 @@ use crate::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::branch;
 use grit_core::refs::{self, Refs};
+use grit_core::repo::Scope;
 
 /// What the user asked for in the refs tree. The repo view asks before a
 /// change and runs it.
@@ -45,6 +46,9 @@ pub enum RefsEvent {
     /// Make a worktree with this branch checked out. A remote branch comes
     /// by its short name, so git makes a local branch that tracks it.
     NewWorktree(String),
+    /// Show only the commits this reaches in the commit list, or every
+    /// branch again.
+    ShowOnly(Scope),
     RenameBranch(String),
     DeleteBranch(String),
     PushBranch {
@@ -167,6 +171,9 @@ pub struct RefsPanel {
     tag_remote: Option<String>,
     /// Submodule paths with changes, marked with `*`.
     changed_submodules: Vec<String>,
+    /// What the commit list shows, so a branch's menu can offer to go back
+    /// to every branch.
+    scope: Scope,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -214,6 +221,7 @@ impl RefsPanel {
             shown: None,
             tag_remote: None,
             changed_submodules: Vec::new(),
+            scope: Scope::All,
             _load: None,
             _subscriptions: subscriptions,
         };
@@ -266,6 +274,16 @@ impl RefsPanel {
 
     fn filtering(&self, cx: &App) -> bool {
         !self.filter.read(cx).value().trim().is_empty()
+    }
+
+    /// The read refs, once they are read.
+    pub fn refs(&self) -> Option<&Refs> {
+        self.refs.as_ref()
+    }
+
+    /// Tells the panel what the commit list shows.
+    pub fn set_scope(&mut self, scope: Scope) {
+        self.scope = scope;
     }
 
     /// Marks the submodules at `paths` as having changes.
@@ -618,6 +636,7 @@ impl Render for RefsPanel {
             let menu_panel = panel.clone();
             let head = self.head_branch();
             let remote = self.tag_remote.clone();
+            let scope = self.scope.clone();
             tree(&self.tree, move |ix, entry, tree_selected, _window, cx| {
                 let theme = cx.theme();
                 let item = entry.item();
@@ -727,6 +746,18 @@ impl Render for RefsPanel {
                         let event = event();
                         let _ = panel.update(cx, |_, cx| cx.emit(event));
                     })
+                };
+                // Show only this branch, or every branch when it is the one shown.
+                let show_only = |this: Scope| {
+                    let (label, to) = if this == scope {
+                        ("Show all branches", Scope::All)
+                    } else {
+                        ("Show only this branch", this)
+                    };
+                    item(
+                        label.into(),
+                        Rc::new(move || RefsEvent::ShowOnly(to.clone())),
+                    )
                 };
                 let merge_label = |name: &str| match &head {
                     Some(head) => format!("Merge {name} into {head}…"),
@@ -852,7 +883,7 @@ impl Render for RefsPanel {
                                 with(name, RefsEvent::NewWorktree),
                             ));
                         }
-                        menu = menu.item(item(
+                        menu = menu.item(show_only(Scope::branch(name, false))).item(item(
                             format!("Rename {name}…"),
                             with(name, RefsEvent::RenameBranch),
                         ));
@@ -897,6 +928,7 @@ impl Render for RefsPanel {
                             format!("New worktree for {full}…"),
                             with(name, RefsEvent::NewWorktree),
                         ))
+                        .item(show_only(Scope::branch(&full, true)))
                         .item(item(format!("Delete {full}…"), {
                             let (r, n) = (remote.clone(), name.clone());
                             Rc::new(move || RefsEvent::DeleteRemoteBranch {

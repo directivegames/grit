@@ -46,7 +46,7 @@ fn main() -> Result<()> {
     let t = Instant::now();
     let mut first_chunk = None;
     let mut rows = Vec::new();
-    repo::history(&repo_path, usize::MAX, 500, |chunk| {
+    repo::history(&repo_path, &repo::Scope::All, usize::MAX, 500, |chunk| {
         first_chunk.get_or_insert(t.elapsed());
         rows.extend(chunk);
         true

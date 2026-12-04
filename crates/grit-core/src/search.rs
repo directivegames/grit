@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result, bail};
 use gix::ObjectId;
 use gix::revision::walk::Sorting;
 
+use crate::repo::Scope;
 use crate::status;
 
 /// How many commits the walk reads between calls to `on_chunk`, so a caller
@@ -64,19 +65,21 @@ fn contains_ignoring_case(hay: &[u8], needle: &str) -> bool {
     }
 }
 
-/// Walks the same commits as the commit list (`repo::history`), in the same
-/// order, and hands the ones `query` matches to `on_chunk`. It is called at
-/// least every few thousand commits, with an empty list if nothing matched,
-/// so returning false from it stops the walk soon. Stops after `limit`
-/// commits.
+/// Walks the same commits as the commit list (`repo::history`) for `scope`,
+/// in the same order, and hands the ones `query` matches to `on_chunk`. It
+/// is called at least every few thousand commits, with an empty list if
+/// nothing matched, so returning false from it stops the walk soon. Stops
+/// after `limit` commits.
 pub fn search(
     path: &Path,
+    scope: &Scope,
     query: &Query,
     limit: usize,
     mut on_chunk: impl FnMut(Vec<ObjectId>) -> bool,
 ) -> Result<()> {
     let repo = gix::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    let (tips, _) = crate::repo::ref_labels(&repo)?;
+    let (all, _) = crate::repo::ref_labels(&repo)?;
+    let tips = crate::repo::start_points(&repo, scope, all.clone()).unwrap_or(all);
     if tips.is_empty() {
         return Ok(());
     }
@@ -242,7 +245,7 @@ mod tests {
     fn found(path: &Path, text: &str) -> Vec<ObjectId> {
         let query = Query::new(text).unwrap();
         let mut all = Vec::new();
-        search(path, &query, usize::MAX, |chunk| {
+        search(path, &Scope::All, &query, usize::MAX, |chunk| {
             all.extend(chunk);
             true
         })

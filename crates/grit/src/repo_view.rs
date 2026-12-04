@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -12,6 +13,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::select::{
+    SearchableVec, Select, SelectEvent, SelectGroup, SelectItem, SelectState,
+};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
@@ -30,7 +34,7 @@ use grit_core::ObjectId;
 use grit_core::branch::ResetMode;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::pick::Picks;
-use grit_core::repo::{self, CommitRow, CopyText, RefKind};
+use grit_core::repo::{self, CommitRow, CopyText, RefKind, Scope};
 use grit_core::search::{self, Query};
 use grit_core::watch::{self, GitWatcher, WorkWatcher};
 use grit_core::{branch, remote, stash, submodule};
@@ -75,6 +79,41 @@ pub enum Page {
     Commits,
     Files,
 }
+
+/// The branch picker's names for every branch and for the checked-out one.
+const ALL_BRANCHES: &str = "All branches";
+const CURRENT_BRANCH: &str = "Current branch";
+
+/// A row of the branch picker over the commit list.
+#[derive(Clone)]
+struct ScopeItem {
+    title: SharedString,
+    value: Scope,
+}
+
+impl ScopeItem {
+    fn new(title: impl Into<SharedString>, value: Scope) -> Self {
+        Self {
+            title: title.into(),
+            value,
+        }
+    }
+}
+
+impl SelectItem for ScopeItem {
+    type Value = Scope;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &Scope {
+        &self.value
+    }
+}
+
+/// The branch picker's rows, in groups.
+type ScopeItems = SearchableVec<SelectGroup<ScopeItem>>;
 
 /// What the right-click menu of a commit in the history does to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +275,16 @@ pub struct RepoView {
     selected: Option<usize>,
     /// The picked commits: the selected one, and more with Ctrl or Shift.
     picks: Picks<ObjectId>,
+    /// Which branches the commit list shows.
+    scope: Scope,
+    /// The branch picker over the commit list.
+    scope_picker: Option<Entity<SelectState<ScopeItems>>>,
+    /// Set the picker to `scope` on the next draw, which has the window.
+    sync_scope_picker: bool,
+    /// The branches in the picker, to rebuild it only when they change.
+    scope_branches: Vec<Scope>,
+    /// Rows for the picker, put in on the next draw, which has the window.
+    new_scope_items: Option<ScopeItems>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     /// The frames of the panels this view draws itself, the commits and the
@@ -328,6 +377,7 @@ impl RepoView {
             |n| n.to_string_lossy().into_owned(),
         );
         let panel = cx.new(|cx| CommitPanel::new(path.clone(), cx));
+        let scope = prefs::commit_scope(&path, cx);
         let web_task = Self::load_web_url(path.clone(), cx);
         let (watcher, watch_task) = Self::watch(path.clone(), cx);
         Self {
@@ -336,7 +386,7 @@ impl RepoView {
             _watcher: watcher,
             _watch_task: watch_task,
             work_watch: None,
-            _load: Self::load(path.clone(), cx),
+            _load: Self::load(path.clone(), scope.clone(), cx),
             focus: cx.focus_handle(),
             frames: std::array::from_fn(|_| cx.focus_handle()),
             panel,
@@ -351,6 +401,11 @@ impl RepoView {
             error: None,
             selected: None,
             picks: Picks::default(),
+            scope,
+            scope_picker: None,
+            sync_scope_picker: true,
+            scope_branches: Vec::new(),
+            new_scope_items: None,
             scroll: UniformListScrollHandle::new(),
             page: Page::Commits,
             page_settled: false,
@@ -533,7 +588,7 @@ impl RepoView {
         self.loading = true;
         self.error = None;
         self._signature_task = Self::read_signature(self.path.clone(), cx);
-        self._load = Self::load(self.path.clone(), cx);
+        self._load = Self::load(self.path.clone(), self.scope.clone(), cx);
         if let Some(refs) = &self.refs {
             refs.update(cx, |r, cx| r.refresh(cx));
         }
@@ -622,8 +677,117 @@ impl RepoView {
                 window,
                 |this, _, event: &RefsEvent, window, cx| this.on_refs_event(event, window, cx),
             ));
+            // The branch picker lists the branches the refs panel read.
+            self._subscriptions
+                .push(cx.observe(&refs, |this, _, cx| this.refresh_scope_items(cx)));
+            refs.update(cx, |r, _| r.set_scope(self.scope.clone()));
             self.refs = Some(refs);
         }
+        if self.scope_picker.is_none() {
+            let (branches, items) = self.scope_items(cx);
+            self.scope_branches = branches;
+            let picker = cx.new(|cx| SelectState::new(items, None, window, cx).searchable(true));
+            self._subscriptions.push(cx.subscribe(
+                &picker,
+                |this, _, event: &SelectEvent<ScopeItems>, cx| {
+                    let SelectEvent::Confirm(Some(scope)) = event else {
+                        return;
+                    };
+                    this.set_scope(scope.clone(), cx);
+                },
+            ));
+            self.scope_picker = Some(picker);
+            self.sync_scope_picker = true;
+        }
+    }
+
+    /// The branch picker's rows: every branch, the current one, then the
+    /// local and remote branches the refs panel read.
+    fn scope_items(&self, cx: &App) -> (Vec<Scope>, ScopeItems) {
+        let refs = self.refs.as_ref().and_then(|r| r.read(cx).refs());
+        let local: Vec<ScopeItem> = refs
+            .map(|refs| {
+                refs.branches
+                    .iter()
+                    .map(|b| ScopeItem::new(b.name.clone(), Scope::branch(&b.name, false)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let remote: Vec<ScopeItem> = refs
+            .map(|refs| {
+                refs.remotes
+                    .iter()
+                    .flat_map(|r| {
+                        r.branches.iter().map(move |b| {
+                            let name = format!("{}/{}", r.name, b.name);
+                            ScopeItem::new(name.clone(), Scope::branch(&name, true))
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let branches = local
+            .iter()
+            .chain(&remote)
+            .map(|item| item.value.clone())
+            .collect();
+        let mut groups = vec![SelectGroup::new("Show").items([
+            ScopeItem::new(ALL_BRANCHES, Scope::All),
+            ScopeItem::new(CURRENT_BRANCH, Scope::Head),
+        ])];
+        if !local.is_empty() {
+            groups.push(SelectGroup::new("Branches").items(local));
+        }
+        if !remote.is_empty() {
+            groups.push(SelectGroup::new("Remote branches").items(remote));
+        }
+        (branches, SearchableVec::new(groups))
+    }
+
+    /// Puts the branches the refs panel read in the picker, when they changed.
+    fn refresh_scope_items(&mut self, cx: &mut Context<Self>) {
+        if self.scope_picker.is_none() {
+            return;
+        }
+        let (branches, items) = self.scope_items(cx);
+        if branches == self.scope_branches {
+            return;
+        }
+        self.scope_branches = branches;
+        self.new_scope_items = Some(items);
+        cx.notify();
+    }
+
+    /// Shows only the commits `scope` reaches, and remembers it for this
+    /// work folder.
+    fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if scope == self.scope {
+            return;
+        }
+        self.keep_scope(scope, cx);
+        self.reload_history(cx);
+    }
+
+    /// Ctrl+Shift+B: every branch, or only the current one.
+    pub fn toggle_scope(&mut self, cx: &mut Context<Self>) {
+        let next = if self.scope == Scope::All {
+            Scope::Head
+        } else {
+            Scope::All
+        };
+        self.set_scope(next, cx);
+    }
+
+    /// Takes `scope` as the one shown, without reading the history again.
+    fn keep_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let _ = prefs::update(cx, |s| s.set_commit_scope(&path, scope.clone()));
+        if let Some(refs) = &self.refs {
+            refs.update(cx, |r, _| r.set_scope(scope.clone()));
+        }
+        self.scope = scope;
+        self.sync_scope_picker = true;
+        cx.notify();
     }
 
     /// Shows commit `id`: selects its row when it is in the list, else shows
@@ -777,6 +941,10 @@ impl RepoView {
             RefsEvent::Show(id) => self.jump(*id, cx),
             RefsEvent::OpenSubmodule(name) => {
                 cx.emit(RepoViewEvent::Open(submodule::folder_of(&self.path, name)));
+            }
+            RefsEvent::ShowOnly(scope) => {
+                self.set_scope(scope.clone(), cx);
+                self.show_page(Page::Commits, window, cx);
             }
             RefsEvent::NewWorktree(branch) => {
                 let main = match grit_core::scan::classify(&self.path) {
@@ -1709,14 +1877,20 @@ impl RepoView {
 
     /// Walks the history on its own thread and appends each chunk as it arrives.
     /// Dropping the returned task closes the channel, which stops the thread.
-    fn load(path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
+    fn load(path: PathBuf, scope: Scope, cx: &mut Context<Self>) -> Task<()> {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<Vec<CommitRow>, String>>();
+        // The scope the walk used: every branch when the asked branch is gone.
+        let used = Arc::new(Mutex::new(None));
+        let used_by_walk = used.clone();
         std::thread::spawn(move || {
-            let result = repo::history(&path, MAX_COMMITS, CHUNK, |rows| {
+            let result = repo::history(&path, &scope, MAX_COMMITS, CHUNK, |rows| {
                 tx.unbounded_send(Ok(rows)).is_ok()
             });
-            if let Err(err) = result {
-                let _ = tx.unbounded_send(Err(format!("{err:#}")));
+            match result {
+                Ok(scope) => *used_by_walk.lock().unwrap_or_else(|e| e.into_inner()) = Some(scope),
+                Err(err) => {
+                    let _ = tx.unbounded_send(Err(format!("{err:#}")));
+                }
             }
         });
         cx.spawn(async move |this, cx| {
@@ -1754,8 +1928,15 @@ impl RepoView {
                     return;
                 }
             }
+            let used = used.lock().unwrap_or_else(|e| e.into_inner()).take();
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                // The branch shown is gone: the list has every branch now.
+                if let Some(used) = used
+                    && used != this.scope
+                {
+                    this.keep_scope(used, cx);
+                }
                 // HEAD was past the end of the list: start at the top.
                 if this.selected.is_none()
                     && this.pending_jump.take().is_none()
@@ -2165,6 +2346,7 @@ impl RepoView {
         self.search.error = None;
         let delay = if changes { PICKAXE_DELAY } else { SEARCH_DELAY };
         let path = self.path.clone();
+        let scope = self.scope.clone();
         self.search._task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let Ok(ids) = this.update(cx, |this, _| {
@@ -2194,7 +2376,7 @@ impl RepoView {
                 let result = if changes {
                     search::pickaxe(&path, &text, &mut send)
                 } else {
-                    search::search(&path, &query, MAX_COMMITS, &mut send)
+                    search::search(&path, &scope, &query, MAX_COMMITS, &mut send)
                 };
                 if let Err(err) = result {
                     let _ = tx.unbounded_send(Err(format!("{err:#}")));
@@ -2850,6 +3032,16 @@ impl RepoView {
                         .text_color(theme.muted_foreground),
                 ),
             );
+        let picker = self.scope_picker.as_ref().map(|picker| {
+            div().flex_none().w(upx(180.)).child(
+                Select::new(picker)
+                    .small()
+                    .placeholder(ALL_BRANCHES)
+                    .search_placeholder("Find a branch")
+                    .menu_width(upx(280.))
+                    .when(self.scope != Scope::All, |el| el.text_color(theme.blue)),
+            )
+        });
         Some(
             h_flex()
                 .flex_none()
@@ -2860,6 +3052,7 @@ impl RepoView {
                 .text_color(theme.muted_foreground)
                 .border_b_1()
                 .border_color(theme.border)
+                .children(picker)
                 .child(input)
                 .children(status.map(|s| s.flex_none()))
                 .child(
@@ -3178,6 +3371,20 @@ impl Render for RepoView {
             && let Some(search_box) = &self.search_box
         {
             search_box.update(cx, |search_box, cx| search_box.set_value("", window, cx));
+        }
+        if let Some(items) = self.new_scope_items.take()
+            && let Some(picker) = &self.scope_picker
+        {
+            picker.update(cx, |picker, cx| picker.set_items(items, window, cx));
+            self.sync_scope_picker = true;
+        }
+        if std::mem::take(&mut self.sync_scope_picker)
+            && let Some(picker) = &self.scope_picker
+        {
+            let scope = self.scope.clone();
+            picker.update(cx, |picker, cx| {
+                picker.set_selected_value(&scope, window, cx)
+            });
         }
         let body = if let Some(err) = self.error.clone() {
             div()

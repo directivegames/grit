@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use gix::revision::walk::Sorting;
+use serde::{Deserialize, Serialize};
 
 use crate::graph::{Graph, GraphRow};
 
@@ -102,20 +103,79 @@ pub struct CommitRow {
     pub on_head_line: bool,
 }
 
-/// Commits reachable from HEAD and every local and remote branch, newest
-/// first but never a parent before its child (`git log --date-order`), handed to `on_chunk` in chunks of `chunk` rows so the UI can show
-/// the first rows before the walk ends. Stops after `limit` commits, or when
-/// `on_chunk` returns false.
+/// Which commits the commit list shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// HEAD and every local and remote branch.
+    #[default]
+    All,
+    /// Only the commits the checked-out commit reaches, whichever branch
+    /// that is.
+    Head,
+    /// Only the commits one branch reaches, by its full ref name, such as
+    /// `refs/heads/main` or `refs/remotes/origin/main`.
+    Branch(String),
+}
+
+impl Scope {
+    /// The scope for a branch by its short name as the refs tree shows it,
+    /// `main` or `origin/main`.
+    pub fn branch(name: &str, remote: bool) -> Self {
+        let prefix = if remote {
+            "refs/remotes/"
+        } else {
+            "refs/heads/"
+        };
+        Self::Branch(format!("{prefix}{name}"))
+    }
+}
+
+/// Where the walk for `scope` starts, out of `all`, the start points of
+/// every branch. `None` when the scope's branch is gone.
+pub(crate) fn start_points(
+    repo: &gix::Repository,
+    scope: &Scope,
+    all: Vec<gix::ObjectId>,
+) -> Option<Vec<gix::ObjectId>> {
+    match scope {
+        Scope::All => Some(all),
+        Scope::Head => Some(
+            repo.head_id()
+                .ok()
+                .map(|id| id.detach())
+                .into_iter()
+                .collect(),
+        ),
+        Scope::Branch(name) => {
+            let mut reference = repo.find_reference(name.as_str()).ok()?;
+            Some(vec![reference.peel_to_id().ok()?.detach()])
+        }
+    }
+}
+
+/// Commits reachable from the start points of `scope`, newest first but
+/// never a parent before its child (`git log --date-order`), handed to
+/// `on_chunk` in chunks of `chunk` rows so the UI can show the first rows
+/// before the walk ends. Stops after `limit` commits, or when `on_chunk`
+/// returns false. Ref labels show on every commit, whatever the scope.
+///
+/// Returns the scope it used: `Scope::All` when the scope's branch is gone.
 pub fn history(
     path: &Path,
+    scope: &Scope,
     limit: usize,
     chunk: usize,
     mut on_chunk: impl FnMut(Vec<CommitRow>) -> bool,
-) -> Result<()> {
+) -> Result<Scope> {
     let repo = gix::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    let (tips, mut labels) = ref_labels(&repo)?;
+    let (all, mut labels) = ref_labels(&repo)?;
+    let (scope, tips) = match start_points(&repo, scope, all.clone()) {
+        Some(tips) => (scope.clone(), tips),
+        None => (Scope::All, all),
+    };
     if tips.is_empty() {
-        return Ok(()); // A new repo with no commits.
+        return Ok(scope); // A new repo with no commits.
     }
 
     let head = repo.head_id().ok().map(|id| id.detach());
@@ -150,13 +210,13 @@ pub fn history(
         });
         if rows.len() == chunk && !on_chunk(std::mem::replace(&mut rows, Vec::with_capacity(chunk)))
         {
-            return Ok(());
+            return Ok(scope);
         }
     }
     if !rows.is_empty() {
         on_chunk(rows);
     }
-    Ok(())
+    Ok(scope)
 }
 
 /// The whole message of commit `id`, subject and body.
@@ -308,5 +368,56 @@ mod tests {
             copy_text(repo, &ids[1..], CopyText::HashesAndMessages).unwrap(),
             format!("{first}\nFirst")
         );
+    }
+
+    fn summaries(repo: &Path, scope: &Scope) -> (Scope, Vec<String>) {
+        let mut rows = Vec::new();
+        let used = history(repo, scope, 100, 100, |chunk| {
+            rows.extend(chunk);
+            true
+        })
+        .unwrap();
+        (used, rows.into_iter().map(|r| r.summary).collect())
+    }
+
+    #[test]
+    fn history_shows_one_branch_or_head_when_asked_and_all_when_the_branch_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.name", "Grit Test"]);
+        git(repo, &["config", "user.email", "grit@example.com"]);
+        git(repo, &["config", "commit.gpgsign", "false"]);
+        let commit = |message: &str| {
+            git(repo, &["commit", "-q", "--allow-empty", "-m", message]);
+        };
+        commit("base");
+        git(repo, &["switch", "-q", "-c", "feature"]);
+        commit("on feature");
+        git(repo, &["switch", "-q", "main"]);
+        commit("on main");
+        git(
+            repo,
+            &["update-ref", "refs/remotes/origin/feature", "feature"],
+        );
+
+        let (used, all) = summaries(repo, &Scope::All);
+        assert_eq!(used, Scope::All);
+        assert_eq!(all.len(), 3);
+        assert!(all.contains(&"on feature".to_string()));
+
+        let (_, head) = summaries(repo, &Scope::Head);
+        assert_eq!(head, ["on main", "base"]);
+
+        let (used, feature) = summaries(repo, &Scope::branch("feature", false));
+        assert_eq!(used, Scope::Branch("refs/heads/feature".into()));
+        assert_eq!(feature, ["on feature", "base"]);
+
+        let (_, remote) = summaries(repo, &Scope::branch("origin/feature", true));
+        assert_eq!(remote, ["on feature", "base"]);
+
+        let (used, gone) = summaries(repo, &Scope::branch("gone", false));
+        assert_eq!(used, Scope::All);
+        assert_eq!(gone.len(), 3);
     }
 }

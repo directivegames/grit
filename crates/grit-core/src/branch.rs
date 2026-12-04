@@ -567,7 +567,7 @@ mod tests {
         checkout(repo, "main").unwrap();
 
         let mut rows = Vec::new();
-        crate::repo::history(repo, 100, 100, |chunk| {
+        crate::repo::history(repo, &crate::repo::Scope::All, 100, 100, |chunk| {
             rows.extend(chunk);
             true
         })

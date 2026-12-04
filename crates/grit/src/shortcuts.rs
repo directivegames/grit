@@ -64,6 +64,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Make the picked range longer or shorter",
             ),
             ("Ctrl+C", "Copy the picked commits' hashes and messages"),
+            ("Ctrl+Shift+B", "Every branch, or only the current one"),
         ],
     ),
     (

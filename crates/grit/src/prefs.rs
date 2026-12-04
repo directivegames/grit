@@ -2,11 +2,12 @@
 //! lives in a GPUI global, so a change from one view never overwrites a
 //! change from another, and each change is saved at once.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::*;
+use grit_core::repo::Scope;
 use grit_core::settings::{Settings, WindowPlace};
 
 struct Store {
@@ -31,6 +32,13 @@ pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) -> Result<()> {
     let store = cx.global_mut::<Store>();
     change(&mut store.settings);
     store.settings.save(&store.file)
+}
+
+/// Which branches the commit list of the work folder at `path` shows.
+pub fn commit_scope(path: &Path, cx: &App) -> Scope {
+    cx.try_global::<Store>()
+        .map(|store| store.settings.commit_scope(path))
+        .unwrap_or_default()
 }
 
 /// The size of panel `key`: as the user last dragged it, else `default`.

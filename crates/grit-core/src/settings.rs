@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::repo::Scope;
+
 /// Smallest and largest UI scale, and the step of one Ctrl+plus or Ctrl+minus.
 pub const MIN_SCALE: f32 = 0.6;
 pub const MAX_SCALE: f32 = 2.0;
@@ -49,6 +51,9 @@ pub struct Settings {
     pub last_open: Option<PathBuf>,
     /// Where the window was, so the next start opens it there.
     pub window: Option<WindowPlace>,
+    /// The commit list's branch filter, by work folder. A folder that is
+    /// not here shows every branch.
+    pub commit_scopes: BTreeMap<String, Scope>,
 }
 
 /// The window's place in logical pixels. When it is maximized, the rest is
@@ -76,11 +81,31 @@ impl Default for Settings {
             hide_sidebar: false,
             last_open: None,
             window: None,
+            commit_scopes: BTreeMap::new(),
         }
     }
 }
 
 impl Settings {
+    /// Which commits the commit list of the work folder at `path` shows.
+    pub fn commit_scope(&self, path: &Path) -> Scope {
+        self.commit_scopes
+            .get(&folder_key(path))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Keeps `scope` for the work folder at `path`. Every branch, the
+    /// default, is not kept.
+    pub fn set_commit_scope(&mut self, path: &Path, scope: Scope) {
+        let key = folder_key(path);
+        if scope == Scope::All {
+            self.commit_scopes.remove(&key);
+        } else {
+            self.commit_scopes.insert(key, scope);
+        }
+    }
+
     /// The settings file that goes with the repo list in `library_file`.
     pub fn file_for(library_file: &Path) -> PathBuf {
         library_file.with_file_name("settings.json")
@@ -118,6 +143,17 @@ pub fn clamp_scale(scale: f32) -> f32 {
     stepped.clamp(MIN_SCALE, MAX_SCALE)
 }
 
+/// A work folder's key in the settings: its path, in lower case on Windows,
+/// where paths ignore case.
+fn folder_key(path: &Path) -> String {
+    let text = crate::scan::normalize(path).to_string_lossy().into_owned();
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +183,7 @@ mod tests {
                 height: 800.,
                 maximized: true,
             }),
+            commit_scopes: BTreeMap::from([("atlas".to_string(), Scope::Head)]),
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);
@@ -157,6 +194,26 @@ mod tests {
         assert_eq!(Settings::load(&file), Settings::default());
         fs::write(&file, r#"{"ui_scale": 9}"#).unwrap();
         assert_eq!(Settings::load(&file).ui_scale, MAX_SCALE);
+    }
+
+    #[test]
+    fn commit_scope_is_kept_per_folder_and_every_branch_is_not_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let mut settings = Settings::default();
+        assert_eq!(settings.commit_scope(&a), Scope::All);
+        settings.set_commit_scope(&a, Scope::branch("main", false));
+        settings.set_commit_scope(&b, Scope::Head);
+        assert_eq!(settings.commit_scope(&a), Scope::branch("main", false));
+        assert_eq!(settings.commit_scope(&b), Scope::Head);
+        if cfg!(windows) {
+            let upper = PathBuf::from(a.to_string_lossy().to_uppercase());
+            assert_eq!(settings.commit_scope(&upper), Scope::branch("main", false));
+        }
+        settings.set_commit_scope(&a, Scope::All);
+        assert_eq!(settings.commit_scopes.len(), 1);
     }
 
     #[test]

@@ -990,6 +990,11 @@ impl GritApp {
         }
         match key {
             "h" => self.set_hide_submodules(!self.hide_submodules, cx),
+            "b" => {
+                if let Some(view) = view {
+                    view.update(cx, |view, cx| view.toggle_scope(cx));
+                }
+            }
             "t" => {
                 if self.theme_open {
                     self.close_theme_picker(window, cx);
