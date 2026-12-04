@@ -20,6 +20,8 @@ pub struct Worktree {
     pub is_main: bool,
     /// The folder is gone but git still lists the worktree.
     pub missing: bool,
+    /// `git worktree lock`ed: git neither prunes nor removes it.
+    pub locked: bool,
 }
 
 /// The main work folder of `main` first, then its linked worktrees by name.
@@ -31,6 +33,7 @@ pub fn worktrees(main: &Path) -> Result<Vec<Worktree>> {
         branch: head_branch(repo.git_dir()),
         is_main: true,
         missing: false,
+        locked: false,
     }];
     let mut linked = Vec::new();
     for proxy in repo.worktrees()? {
@@ -41,6 +44,7 @@ pub fn worktrees(main: &Path) -> Result<Vec<Worktree>> {
             branch: head_branch(proxy.git_dir()),
             is_main: false,
             missing: !path.is_dir(),
+            locked: proxy.is_locked(),
             path,
         });
     }

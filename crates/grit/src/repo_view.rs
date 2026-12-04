@@ -208,6 +208,9 @@ pub enum RepoViewEvent {
     Open(PathBuf),
     /// A submodule was added, removed or checked out: read them again.
     SubmodulesChanged,
+    /// `git worktree add` from the refs tree finished: the new folder, or
+    /// the error.
+    WorktreeAdded(Result<PathBuf, String>),
 }
 
 impl EventEmitter<RepoViewEvent> for RepoView {}
@@ -738,6 +741,23 @@ impl RepoView {
             RefsEvent::Show(id) => self.jump(*id, cx),
             RefsEvent::OpenSubmodule(name) => {
                 cx.emit(RepoViewEvent::Open(submodule::folder_of(&self.path, name)));
+            }
+            RefsEvent::NewWorktree(branch) => {
+                let main = match grit_core::scan::classify(&self.path) {
+                    Some(grit_core::scan::RepoKind::LinkedWorktree { main }) => main,
+                    _ => self.path.clone(),
+                };
+                crate::worktree_form::new_worktree(
+                    main,
+                    self.path.clone(),
+                    Some(branch.clone()),
+                    window,
+                    cx,
+                    move |result, cx| {
+                        let _ =
+                            view.update(cx, |_, cx| cx.emit(RepoViewEvent::WorktreeAdded(result)));
+                    },
+                );
             }
             RefsEvent::NewBranch(start) => {
                 let from = if start == "HEAD" {

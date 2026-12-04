@@ -21,6 +21,7 @@ pub mod status;
 pub mod submodule;
 pub mod update;
 pub mod watch;
+pub mod worktree;
 
 /// Commit and blob ids, so the app does not depend on gix directly.
 pub use gix::ObjectId;

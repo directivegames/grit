@@ -10,7 +10,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -31,7 +31,7 @@ use crate::diff_view::tree_selection;
 use crate::prefs;
 use crate::skin::{self, Part};
 use grit_core::submodule::{self, Submodule};
-use grit_core::{remote, status};
+use grit_core::{remote, status, worktree};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
 use crate::theme_picker::{Pick, ThemePicker, ThemePickerEvent, apply_pick};
@@ -441,6 +441,149 @@ impl GritApp {
             });
         })
         .detach();
+    }
+
+    /// The main work folder of the repo that `folder` is a work folder of.
+    fn main_of(&self, folder: &Path) -> Option<PathBuf> {
+        if self.worktrees.contains_key(folder) {
+            return Some(folder.to_path_buf());
+        }
+        self.worktrees
+            .iter()
+            .find(|(_, list)| list.iter().any(|w| w.path == folder))
+            .map(|(main, _)| main.clone())
+    }
+
+    /// The linked worktree at `folder`, if it is one.
+    fn linked_worktree(&self, folder: &Path) -> Option<&Worktree> {
+        self.worktrees
+            .values()
+            .flatten()
+            .find(|w| !w.is_main && w.path == folder)
+    }
+
+    /// Opens the New worktree dialog on the work folder `here`, with
+    /// `branch` filled in when it came from a branch.
+    fn ask_new_worktree(
+        &mut self,
+        here: PathBuf,
+        branch: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(main) = self.main_of(&here) else {
+            return;
+        };
+        let app = cx.entity().downgrade();
+        crate::worktree_form::new_worktree(main, here, branch, window, cx, move |result, cx| {
+            let _ = app.update(cx, |app, cx| app.worktree_added(result, cx));
+        });
+    }
+
+    /// Opens a worktree just made, or shows why it could not be.
+    fn worktree_added(&mut self, result: Result<PathBuf, String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(folder) => {
+                self.status = Some(format!("Made the worktree {}", folder_name(&folder)).into());
+                self.open_after_load = Some(folder);
+                self.reload_worktrees(cx);
+            }
+            Err(err) => {
+                self.status = Some(err.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Asks before `git worktree remove`, which deletes the folder. It
+    /// first looks for local changes off the UI thread, to say they go too.
+    fn ask_remove_worktree(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(main) = self.main_of(&folder) else {
+            return;
+        };
+        let check = folder.clone();
+        let task = cx.background_spawn(async move { status::mark(&check).map(|m| m.changes) });
+        cx.spawn_in(window, async move |this, cx| {
+            let changes = task.await.unwrap_or(true);
+            let _ = this.update_in(cx, |_, window, cx| {
+                let name = folder_name(&folder);
+                let body = if changes {
+                    format!(
+                        "Deletes the folder {}, with its local changes and untracked files. They cannot be brought back. The branch stays.",
+                        folder.display()
+                    )
+                } else {
+                    format!(
+                        "Deletes the folder {}. The branch and its commits stay.",
+                        folder.display()
+                    )
+                };
+                let app = cx.entity().downgrade();
+                confirm(
+                    Question {
+                        title: format!("Remove the worktree {name}?").into(),
+                        body: body.into(),
+                        ok: "Remove worktree".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let (main, folder) = (main.clone(), folder.clone());
+                        let done = format!("Removed the worktree {name}");
+                        let _ = app.update(cx, |app, cx| {
+                            app.run_worktree_git(done, cx, move || {
+                                worktree::remove(&main, &folder, changes)
+                            });
+                        });
+                    },
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// Runs a worktree write off the UI thread, then shows `done` or the
+    /// error and reads the worktrees again.
+    fn run_worktree_git(
+        &mut self,
+        done: String,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+    ) {
+        let task = cx.background_spawn(async move { work() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.status = Some(match result {
+                    Ok(()) => done.into(),
+                    Err(err) => format!("{err:#}").into(),
+                });
+                this.reload_worktrees(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Reads every repo's worktrees and submodules again. A worktree that
+    /// is gone closes, and its repo opens in its place.
+    fn reload_worktrees(&mut self, cx: &mut Context<Self>) {
+        let repos = all_repos(&self.library);
+        if let Some(open) = self.selected.clone()
+            && let Some(main) = self.main_of(&open)
+            && main != open
+            && !open.is_dir()
+        {
+            self.views.remove(&open);
+            self.open_after_load = Some(main);
+        }
+        self.load_worktrees(repos, cx);
+        cx.notify();
     }
 
     /// Reads every work folder's local changes and commits to push and
@@ -1074,6 +1217,9 @@ impl GritApp {
                                 let repos = all_repos(&this.library);
                                 this.load_worktrees(repos, cx);
                             }
+                            RepoViewEvent::WorktreeAdded(result) => {
+                                this.worktree_added(result.clone(), cx)
+                            }
                         },
                     ));
                     self.views.insert(path.clone(), view);
@@ -1666,6 +1812,13 @@ impl GritApp {
         let open_id = self.selected.as_deref().map(work_folder_id);
         let changed = self.changed.clone();
         let counts = self.counts.clone();
+        let locked: HashSet<PathBuf> = self
+            .worktrees
+            .values()
+            .flatten()
+            .filter(|w| w.locked)
+            .map(|w| w.path.clone())
+            .collect();
         let pinned_rows = (!self.pinned_tab).then(|| self.pinned_rows.clone());
         let rows = tree(&self.tree, move |ix, entry, tree_selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
@@ -1720,6 +1873,10 @@ impl GritApp {
                 .as_ref()
                 .is_some_and(|rows| rows.contains(&item.id));
             let pin_color = theme.muted_foreground;
+            let is_locked = match nodes.get(&item.id) {
+                Some(Node::WorkFolder { path, .. }) => locked.contains(path),
+                _ => false,
+            };
             let indent = upx(6. + 14. * entry.depth() as f32);
             // A row that folds has a chevron, as in the refs tree.
             let chevron = if entry.is_folder() {
@@ -1775,6 +1932,14 @@ impl GritApp {
                         .children(
                             sync.and_then(|(ahead, behind)| sync_counts(ahead, behind, theme)),
                         )
+                        .when(is_locked, |el| {
+                            el.child(
+                                Icon::empty()
+                                    .path("icons/lock.svg")
+                                    .xsmall()
+                                    .text_color(pin_color),
+                            )
+                        })
                         .when(pinned, |el| {
                             el.child(
                                 Icon::empty()
@@ -1807,9 +1972,18 @@ impl GritApp {
                 Node::Folder { path } | Node::WorkFolder { path, .. } => path.clone(),
             };
             if folder.is_dir() {
+                let reveal = folder.clone();
                 menu = menu.item(PopupMenuItem::new(REVEAL).on_click(move |_, _, cx| {
-                    cx.open_with_system(&folder);
+                    cx.open_with_system(&reveal);
                 }));
+            }
+            if let Node::WorkFolder {
+                kind: kind @ (FolderKind::Main | FolderKind::Linked),
+                missing,
+                ..
+            } = node
+            {
+                menu = worktree_items(menu, &app, folder, *kind, *missing, cx);
             }
             // Repos and folders can be pinned and come off the list;
             // worktrees and submodules belong to their repo.
@@ -2131,6 +2305,98 @@ pub const REVEAL: &str = if cfg!(target_os = "macos") {
 
 /// The folder a row's Pin and Remove act on: a repo or a folder of a group.
 /// Worktrees and submodules come and go with their repo.
+/// The worktree items in the menu of a repo or linked worktree row: New
+/// worktree on both; Lock or Unlock and Remove on a worktree; Prune where
+/// git still lists a worktree whose folder is gone.
+fn worktree_items(
+    mut menu: PopupMenu,
+    app: &WeakEntity<GritApp>,
+    folder: PathBuf,
+    kind: FolderKind,
+    missing: bool,
+    cx: &App,
+) -> PopupMenu {
+    let Some(this) = app.upgrade() else {
+        return menu;
+    };
+    let this = this.read(cx);
+    let Some(main) = this.main_of(&folder) else {
+        return menu;
+    };
+    let any_missing = this
+        .worktrees
+        .get(&main)
+        .is_some_and(|list| list.iter().any(|w| w.missing));
+    let locked = this.linked_worktree(&folder).is_some_and(|w| w.locked);
+    menu = menu.separator();
+    if !missing {
+        let (app, here) = (app.clone(), folder.clone());
+        menu = menu.item(
+            PopupMenuItem::new("New worktree…").on_click(move |_, window, cx| {
+                let here = here.clone();
+                let _ = app.update(cx, |app, cx| app.ask_new_worktree(here, None, window, cx));
+            }),
+        );
+    }
+    if kind == FolderKind::Linked && !missing {
+        let (lock_app, lock_main, lock_folder) = (app.clone(), main.clone(), folder.clone());
+        let name = folder_name(&folder);
+        let label = if locked { "Unlock" } else { "Lock" };
+        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            let (main, folder) = (lock_main.clone(), lock_folder.clone());
+            let done = if locked {
+                format!("Unlocked the worktree {name}")
+            } else {
+                format!("Locked the worktree {name}")
+            };
+            let _ = lock_app.update(cx, |app, cx| {
+                app.run_worktree_git(done, cx, move || {
+                    if locked {
+                        worktree::unlock(&main, &folder)
+                    } else {
+                        worktree::lock(&main, &folder)
+                    }
+                });
+            });
+        }));
+        let (app, folder) = (app.clone(), folder.clone());
+        menu = menu.item(
+            PopupMenuItem::new("Remove worktree…")
+                .disabled(locked)
+                .on_click(move |_, window, cx| {
+                    let folder = folder.clone();
+                    let _ = app.update(cx, |app, cx| app.ask_remove_worktree(folder, window, cx));
+                }),
+        );
+    }
+    if any_missing && (kind == FolderKind::Main || missing) {
+        let app = app.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Prune worktrees").on_click(move |_, _, cx| {
+                let main = main.clone();
+                let _ = app.update(cx, |_, cx| {
+                    let task = cx.background_spawn(async move { worktree::prune(&main) });
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.status = Some(match result {
+                                Ok(1) => "Pruned 1 worktree whose folder was gone".into(),
+                                Ok(n) => {
+                                    format!("Pruned {n} worktrees whose folders were gone").into()
+                                }
+                                Err(err) => format!("{err:#}").into(),
+                            });
+                            this.reload_worktrees(cx);
+                        });
+                    })
+                    .detach();
+                });
+            }),
+        );
+    }
+    menu
+}
+
 fn removable(node: &Node) -> Option<PathBuf> {
     match node {
         Node::Folder { path } => Some(path.clone()),

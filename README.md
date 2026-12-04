@@ -36,6 +36,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
 - **Stashes:** the archive button in the header stashes your local changes, with a message and, if you like, untracked files. Right-click a stash to apply, pop, drop it or make a branch from it. Click a stash to see its changes.
 - **Remotes:** Fetch, Pull, Rebase and Push in the header. grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it.
+- **Worktrees:** right-click a repo or worktree for **New worktree…**, or a branch in the left column for **New worktree for…**. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. **Prune worktrees** forgets ones whose folder is gone.
 - **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. The package button above the repo list hides or shows submodules.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 - **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.

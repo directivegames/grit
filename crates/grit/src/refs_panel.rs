@@ -42,6 +42,9 @@ pub enum RefsEvent {
     OpenSubmodule(String),
     /// Make a branch that starts at this branch (`main`, `origin/main`).
     NewBranch(String),
+    /// Make a worktree with this branch checked out. A remote branch comes
+    /// by its short name, so git makes a local branch that tracks it.
+    NewWorktree(String),
     RenameBranch(String),
     DeleteBranch(String),
     PushBranch {
@@ -839,15 +842,20 @@ impl Render for RefsPanel {
                                 .item(item(merge_label(name), with(name, RefsEvent::Merge)))
                                 .separator();
                         }
-                        menu = menu
-                            .item(item(
-                                format!("New branch from {name}…"),
-                                with(name, RefsEvent::NewBranch),
-                            ))
-                            .item(item(
-                                format!("Rename {name}…"),
-                                with(name, RefsEvent::RenameBranch),
+                        menu = menu.item(item(
+                            format!("New branch from {name}…"),
+                            with(name, RefsEvent::NewBranch),
+                        ));
+                        if !*is_head {
+                            menu = menu.item(item(
+                                format!("New worktree for {name}…"),
+                                with(name, RefsEvent::NewWorktree),
                             ));
+                        }
+                        menu = menu.item(item(
+                            format!("Rename {name}…"),
+                            with(name, RefsEvent::RenameBranch),
+                        ));
                         if let Some(remote) = &remote {
                             let (r, n) = (remote.clone(), name.clone());
                             menu = menu.item(item(
@@ -884,6 +892,10 @@ impl Render for RefsPanel {
                         .item(item(
                             format!("New branch from {full}…"),
                             with(&full, RefsEvent::NewBranch),
+                        ))
+                        .item(item(
+                            format!("New worktree for {full}…"),
+                            with(name, RefsEvent::NewWorktree),
                         ))
                         .item(item(format!("Delete {full}…"), {
                             let (r, n) = (remote.clone(), name.clone());

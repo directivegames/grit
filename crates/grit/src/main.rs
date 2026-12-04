@@ -22,6 +22,7 @@ mod skin;
 mod terminal_view;
 mod theme_picker;
 mod updater;
+mod worktree_form;
 mod zoom;
 
 use gpui_kit::component::TitleBar;
