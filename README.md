@@ -68,7 +68,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+F | Search the commits when the commit list or a commit has the focus; else filter the refs, or the repo list when it has the focus |
 | Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes, Commits or Files. In a text box they move by word |
 | Ctrl+Tab | Back to the repo you had open before |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Repositories or Pinned tab when the repo list has the focus; Local changes, Commits or Files tab otherwise (Ctrl+3 is always Files) |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits or Files tab otherwise (Ctrl+3 is always Files) |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files, or remove the picked repo, branch, tag, remote or stash (asks first) |

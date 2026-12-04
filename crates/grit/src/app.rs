@@ -13,7 +13,6 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, Theme, h_flex, v_flex,
@@ -87,7 +86,7 @@ pub struct GritApp {
     sidebar_focus: FocusHandle,
     /// The repo list's frame, outlined while the keys are in the list.
     sidebar_frame: FocusHandle,
-    /// Rows on the Repositories tab that are pinned, to mark them.
+    /// Rows on the Repos tab that are pinned, to mark them.
     pinned_rows: Rc<HashSet<SharedString>>,
     /// Tree row id → what the row stands for. Rebuilt with the tree.
     nodes: Rc<HashMap<SharedString, Node>>,
@@ -1358,7 +1357,7 @@ impl GritApp {
     }
 
     /// The pinned repos and folders, in the order they were pinned. A pinned
-    /// folder holds the repos inside it, as on the Repositories tab.
+    /// folder holds the repos inside it, as on the Repos tab.
     fn pinned_items(&self, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {
         self.library
             .pinned
@@ -1782,13 +1781,18 @@ impl GritApp {
         let app = cx.entity().downgrade();
         let theme = cx.theme();
         let tab_app = app.clone();
-        let tabs = TabBar::new("repo-list-tabs")
-            .underline()
-            .small()
+        let tabs = crate::page_tabs::bar("repo-list-tabs", usize::from(self.pinned_tab))
             .last_empty_space(div())
-            .selected_index(usize::from(self.pinned_tab))
-            .child(Tab::new().label("Repositories"))
-            .child(Tab::new().label("Pinned"))
+            .child(crate::page_tabs::tab(
+                "icons/library-big.svg",
+                "Repos",
+                !self.pinned_tab,
+            ))
+            .child(crate::page_tabs::tab(
+                "icons/pin.svg",
+                "Pinned",
+                self.pinned_tab,
+            ))
             .on_click(move |ix, window, cx| {
                 let _ = tab_app.update(cx, |app, cx| app.show_tab(*ix == 1, window, cx));
             });

@@ -17,7 +17,7 @@ use gpui_kit::component::select::{
     SearchableVec, Select, SelectEvent, SelectGroup, SelectItem, SelectState,
 };
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
@@ -2103,49 +2103,22 @@ impl RepoView {
             Page::Files => 2,
         };
         let view = cx.entity().downgrade();
-        // An icon before each label, text a size bigger than the panel
-        // headers under it and the open page in bold, so the page switcher
-        // stands out. The label is a child, as a tab sets its own label's
-        // text size. Every label keeps the width of its bold text, so the
-        // tabs do not move when another one is picked.
-        let tab = |ix: usize, icon: &'static str, label: SharedString| {
-            let shown = div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(ix == selected, |this| {
-                    this.font_weight(FontWeight::SEMIBOLD)
-                })
-                .child(label.clone());
-            Tab::new()
-                .prefix(Icon::empty().path(icon))
-                .aria_label(label.clone())
-                .child(
-                    div()
-                        .relative()
-                        .text_base()
-                        .child(
-                            div()
-                                .invisible()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(label),
-                        )
-                        .child(shown),
-                )
-        };
-        TabBar::new("repo-tabs")
-            .underline()
-            .large()
-            .selected_index(selected)
-            .child(tab(
-                0,
+        crate::page_tabs::bar("repo-tabs", selected)
+            .child(crate::page_tabs::tab(
                 "icons/file-pen-line.svg",
-                format!("Local changes ({count})").into(),
+                format!("Local changes ({count})"),
+                selected == 0,
             ))
-            .child(tab(1, "icons/git-commit-horizontal.svg", "Commits".into()))
-            .child(tab(2, "icons/folder-tree.svg", "Files".into()))
+            .child(crate::page_tabs::tab(
+                "icons/git-commit-horizontal.svg",
+                "Commits",
+                selected == 1,
+            ))
+            .child(crate::page_tabs::tab(
+                "icons/folder-tree.svg",
+                "Files",
+                selected == 2,
+            ))
             .on_click(move |ix, window, cx| {
                 let page = match *ix {
                     0 => Page::Local,

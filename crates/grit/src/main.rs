@@ -15,6 +15,7 @@ mod files_panel;
 mod form;
 mod graph_view;
 mod nav;
+mod page_tabs;
 mod prefs;
 mod refs_panel;
 mod repo_view;
