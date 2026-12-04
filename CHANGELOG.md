@@ -3,6 +3,16 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.2 (2026-12-04)
+
+- Stashes: Stash all, over the Unstaged list, stashes your local changes. To stash only some files, pick them, right-click and choose Stash; the other changes stay. The Stash button left the repo header.
+- Local changes: Shift+Up and Shift+Down pick a range of files, as in the commit list. With several files picked, the right-click menu has only Stage, Discard and Stash, with the count. The list headers have only Stash all, Stage all and Unstage all, with arrows saying where the changes go.
+- Copy commits: pick several commits with Ctrl-click, Shift-click or Shift+arrows, then Ctrl+C copies their hashes and messages.
+- One branch: the picker at the left of the search box over the commits shows every branch, the current one, or one you pick. Or right-click a branch in the refs for Show only this branch. grit remembers it for each repo.
+- Submodules join the repo list when you open them: double-click one in the refs, or right-click it and choose Show in the repo list. Hover a submodule's row and click the eye, or right-click it, to hide it again. The repo filter still finds them all.
+- The tabs over a repo and over the repo list are bigger, with icons, and the open one is bold. Repositories is now Repos.
+- The Files tab's search box sits over the folder header, as in Commits.
+
 ## 0.7.1 (2026-12-04)
 
 - Worktrees: right-click a repo or worktree for New worktree…, or a branch in the refs for New worktree for…. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. Prune worktrees forgets ones whose folder is gone.
