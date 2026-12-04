@@ -270,6 +270,37 @@ pub fn file_diff(repo_path: &Path, change: &FileChange) -> Result<FileDiff> {
     Ok(diff_bytes(&old, &new))
 }
 
+/// A whole file as unchanged, numbered lines, with the same limits as a
+/// diff: binary files, and files too big or too long to show, say so.
+pub fn whole_file(data: &[u8]) -> FileDiff {
+    if data[..data.len().min(BINARY_PROBE)].contains(&0) {
+        return FileDiff::Binary;
+    }
+    if data.len() as u64 > MAX_BYTES {
+        return FileDiff::TooLarge(size_text(data.len() as u64));
+    }
+    let text = String::from_utf8_lossy(data);
+    let count = text.split_inclusive('\n').count();
+    if count > MAX_LINES {
+        return FileDiff::TooLarge(format!("{count} lines"));
+    }
+    let lines = text
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(i, line)| DiffLine {
+            kind: LineKind::Context,
+            old_no: Some(i as u32 + 1),
+            new_no: Some(i as u32 + 1),
+            text: shown_line(line.trim_end_matches(['\n', '\r'])),
+        })
+        .collect();
+    FileDiff::Text {
+        lines,
+        added: 0,
+        removed: 0,
+    }
+}
+
 /// Diffs two file contents into unified diff lines with [`CONTEXT`] lines around each change.
 pub fn diff_bytes(old: &[u8], new: &[u8]) -> FileDiff {
     let is_binary = |data: &[u8]| data[..data.len().min(BINARY_PROBE)].contains(&0);

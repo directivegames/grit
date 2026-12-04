@@ -919,6 +919,8 @@ impl GritApp {
                         view.update(cx, |view, cx| {
                             if view.finds_commits(window, cx) {
                                 view.focus_commit_search(window, cx);
+                            } else if view.finds_files(window, cx) {
+                                view.focus_files_search(window, cx);
                             } else {
                                 view.focus_refs_filter(window, cx);
                             }
@@ -933,10 +935,12 @@ impl GritApp {
         let page = match key.as_str() {
             "1" => Some(Page::Local),
             "2" => Some(Page::Commits),
+            "3" => Some(Page::Files),
             _ => None,
         };
         if let Some(page) = page {
-            if self.sidebar_focus.contains_focused(window, cx) {
+            // The repo list has two tabs of its own; Ctrl+3 is always Files.
+            if self.sidebar_focus.contains_focused(window, cx) && page != Page::Files {
                 cx.stop_propagation();
                 self.show_tab(matches!(page, Page::Commits), window, cx);
             } else if let Some(view) = view {
@@ -1025,7 +1029,7 @@ impl GritApp {
     }
 
     /// Gives the keys to the panel to the right, in the order repo list,
-    /// refs, then Local changes or Commits; `back` goes left. The ends do
+    /// refs, then Local changes, Commits or Files; `back` goes left. The ends do
     /// not wrap around. Without an open repo, the repo list keeps them.
     fn move_focus(
         &mut self,

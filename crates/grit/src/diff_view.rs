@@ -635,6 +635,15 @@ impl Render for DiffView {
             Mode::Preview => self.render_preview(cx),
         };
         let stats = match (&self.diff, self.mode) {
+            // A whole file, as the Files tab shows it: how long it is.
+            (Some(FileDiff::Text { lines, .. }), Mode::Diff)
+                if !lines.is_empty() && lines.iter().all(|l| l.kind == LineKind::Context) =>
+            {
+                match lines.len() {
+                    1 => "1 line".to_string(),
+                    n => format!("{n} lines"),
+                }
+            }
             (Some(FileDiff::Text { added, removed, .. }), Mode::Diff) => {
                 format!("+{added}  −{removed}")
             }

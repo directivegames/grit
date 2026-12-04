@@ -30,6 +30,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 - **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Your hooks and signing run as they do in a terminal. The list updates by itself within a second when you save, add or delete a file in another app; files git ignores, such as a build's output, don't cause a refresh.
 - **Hunks and lines:** stage, unstage or discard one hunk of a file with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff. Esc drops the picks.
 - **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
+- **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
@@ -63,9 +64,9 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+Shift+F, L, R, P | Fetch, Pull, Rebase, Push (Push asks first) |
 | Ctrl+P | Go to a repo: type part of its name, Enter opens the first match |
 | Ctrl+F | Search the commits when the commit list or a commit has the focus; else filter the refs, or the repo list when it has the focus |
-| Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes or Commits. In a text box they move by word |
+| Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes, Commits or Files. In a text box they move by word |
 | Ctrl+Tab | Back to the repo you had open before |
-| Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Repositories or Pinned tab when the repo list has the focus; Local changes, Commits or Files tab otherwise (Ctrl+3 is always Files) |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files, or remove the picked repo, branch, tag, remote or stash (asks first) |

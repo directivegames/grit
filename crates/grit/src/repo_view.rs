@@ -38,6 +38,7 @@ use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::{CommitPanel, CommitPanelEvent};
 use crate::confirm::{Question, confirm};
 use crate::diff_view::{selection_color, tint_header};
+use crate::files_panel::{FilesEvent, FilesPanel};
 use crate::form::{Form, open_form};
 use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
@@ -65,11 +66,13 @@ impl RemoteOp {
     }
 }
 
-/// The tab beside the refs: the local changes, or the history.
+/// The tab beside the refs: the local changes, the history, or the files
+/// in the work folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Local,
     Commits,
+    Files,
 }
 
 /// What the right-click menu of a commit in the history does to it.
@@ -244,6 +247,8 @@ pub struct RepoView {
     /// Made on first draw, because their text boxes need the window.
     changes: Option<Entity<ChangesPanel>>,
     refs: Option<Entity<RefsPanel>>,
+    /// The Files tab's tree. It reads nothing until the tab first shows.
+    files: Option<Entity<FilesPanel>>,
     /// A ref was clicked before its commit was loaded: select it when it comes.
     pending_jump: Option<ObjectId>,
     _load: Task<()>,
@@ -346,6 +351,7 @@ impl RepoView {
             page: Page::Commits,
             page_settled: false,
             changes: None,
+            files: None,
             refs: None,
             pending_jump: None,
             terminal: None,
@@ -370,6 +376,11 @@ impl RepoView {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if let Some(changes) = &self.changes {
             changes.update(cx, |c, cx| c.refresh(cx));
+        }
+        if let Some(files) = &self.files
+            && self.page == Page::Files
+        {
+            files.update(cx, |f, cx| f.refresh(cx));
         }
         if let Some(refs) = &self.refs {
             refs.update(cx, |r, cx| r.refresh(cx));
@@ -564,9 +575,28 @@ impl RepoView {
                     if let Some(refs) = &this.refs {
                         refs.update(cx, |r, cx| r.set_changed_submodules(submodules, cx));
                     }
+                    let status = changes.read(cx).status().cloned();
+                    if let (Some(files), Some(status)) = (this.files.clone(), status) {
+                        files.update(cx, |f, cx| f.set_status(&status, cx));
+                    }
                     cx.notify();
                 }));
             self.changes = Some(changes);
+        }
+        if self.files.is_none() {
+            let files = cx.new(|cx| FilesPanel::new(self.path.clone(), window, cx));
+            self._subscriptions
+                .push(
+                    cx.subscribe(&files, |this, _, event: &FilesEvent, cx| match event {
+                        FilesEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
+                    }),
+                );
+            self._subscriptions
+                .push(cx.observe(&files, |_, _, cx| cx.notify()));
+            if self.page == Page::Files {
+                files.update(cx, |f, cx| f.activate(cx));
+            }
+            self.files = Some(files);
         }
         if self.search_box.is_none() {
             let search_box = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_COMMITS));
@@ -1776,8 +1806,9 @@ impl RepoView {
     /// The open page's main list: the file list on Local changes, the commit
     /// list in the history. It gets the keys when nothing else should.
     pub fn main_focus(&self, cx: &App) -> FocusHandle {
-        match (&self.page, &self.changes) {
-            (Page::Local, Some(changes)) => changes.read(cx).list_focus(),
+        match (&self.page, &self.changes, &self.files) {
+            (Page::Local, Some(changes), _) => changes.read(cx).list_focus(),
+            (Page::Files, _, Some(files)) => files.read(cx).list_focus(),
             _ => self.focus.clone(),
         }
     }
@@ -1794,6 +1825,13 @@ impl RepoView {
                     window.focus(&handle, cx);
                 }
             }
+            Page::Files => {
+                if let Some(files) = &self.files {
+                    files.update(cx, |f, cx| f.activate(cx));
+                    let handle = files.read(cx).list_focus();
+                    window.focus(&handle, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -1807,6 +1845,7 @@ impl RepoView {
         let selected = match self.page {
             Page::Local => 0,
             Page::Commits => 1,
+            Page::Files => 2,
         };
         let view = cx.entity().downgrade();
         TabBar::new("repo-tabs")
@@ -1815,8 +1854,13 @@ impl RepoView {
             .selected_index(selected)
             .child(Tab::new().label(format!("Local changes ({count})")))
             .child(Tab::new().label("Commits"))
+            .child(Tab::new().label("Files"))
             .on_click(move |ix, window, cx| {
-                let page = if *ix == 0 { Page::Local } else { Page::Commits };
+                let page = match *ix {
+                    0 => Page::Local,
+                    1 => Page::Commits,
+                    _ => Page::Files,
+                };
                 let _ = view.update(cx, |this, cx| this.show_page(page, window, cx));
             })
     }
@@ -1985,6 +2029,19 @@ impl RepoView {
 
     /// Puts the keys in the commit search box, with its text picked so
     /// typing replaces it.
+    /// Whether Ctrl+F should search the files: the Files tab is open and the
+    /// keys are not in the refs.
+    pub fn finds_files(&self, window: &Window, cx: &App) -> bool {
+        self.page == Page::Files && !self.refs_have_focus(window, cx)
+    }
+
+    pub fn focus_files_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(files) = &self.files {
+            let search_box = files.read(cx).search_box();
+            FilesPanel::focus_search(&search_box, window, cx);
+        }
+    }
+
     pub fn focus_commit_search(&self, window: &mut Window, cx: &mut App) {
         if let Some(search_box) = &self.search_box {
             search_box.update(cx, |search_box, cx| {
@@ -2855,6 +2912,41 @@ impl RepoView {
     }
 
     /// The diff of the selected local file, with a button to move it to the other side.
+    /// The Files tab: the work folder's tree, and the picked file's text.
+    fn render_files_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(files) = self.files.clone() else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme().clone();
+        let frame = files.read(cx).frame.clone();
+        let details = self.own_frame(Part::Details);
+        let pane = if files.read(cx).has_file() {
+            files.read(cx).diff().into_any_element()
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("Select a file to see it.")
+                .into_any_element()
+        };
+        let pane = div().size_full().track_focus(details).child(pane);
+        h_resizable("files-split")
+            .on_resize(prefs::remember(&[("files", 0)]))
+            .child(
+                resizable_panel()
+                    .size(prefs::panel_size("files", 300., cx))
+                    .fixed()
+                    .size_range(px(180.)..px(800.))
+                    .child(skin::focus_frame(Part::Changes, &frame, files, cx)),
+            )
+            .child(resizable_panel().child(skin::focus_frame(Part::Details, details, pane, cx)))
+            .into_any_element()
+    }
+
     fn render_local_pane(&self, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(changes) = self.changes.clone() else {
@@ -3051,6 +3143,7 @@ impl Render for RepoView {
                     .child(div().flex_1().min_h_0().child(split))
                     .into_any_element()
             }
+            Page::Files => self.render_files_page(cx),
         };
         let tabs = v_flex()
             .size_full()

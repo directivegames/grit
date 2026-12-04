@@ -11,6 +11,7 @@ mod commit_panel;
 mod confirm;
 mod diff_view;
 mod file_menu;
+mod files_panel;
 mod form;
 mod graph_view;
 mod nav;

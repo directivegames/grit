@@ -4,6 +4,7 @@ pub mod branch;
 pub mod conflict;
 pub mod diff;
 pub mod file_history;
+pub mod files;
 pub mod graph;
 pub mod inline_svg;
 pub mod library;
