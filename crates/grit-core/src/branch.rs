@@ -1,6 +1,7 @@
-//! Writes on branches and tags: checking out, merging, and creating,
-//! pushing and deleting tags. All of it calls the `git` CLI, so the user's
-//! hooks, config and credential helper apply.
+//! Writes on branches and tags: checking out, merging, cherry-picking,
+//! reverting, resetting, and creating, pushing and deleting tags. All of it
+//! calls the `git` CLI, so the user's hooks, config and credential helper
+//! apply.
 
 use std::path::Path;
 
@@ -146,6 +147,103 @@ pub fn delete_remote_tag(repo: &Path, name: &str) -> Result<()> {
         None,
     )
     .map(drop)
+}
+
+/// How far `git reset` goes: the branch only, the branch and the index, or
+/// the branch, the index and the work folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+impl ResetMode {
+    /// The name Fork and git use: Soft, Mixed or Hard.
+    pub fn name(self) -> &'static str {
+        match self {
+            ResetMode::Soft => "Soft",
+            ResetMode::Mixed => "Mixed",
+            ResetMode::Hard => "Hard",
+        }
+    }
+
+    fn flag(self) -> &'static str {
+        match self {
+            ResetMode::Soft => "--soft",
+            ResetMode::Mixed => "--mixed",
+            ResetMode::Hard => "--hard",
+        }
+    }
+}
+
+/// Applies `commit` on top of the checked-out branch: `git cherry-pick`.
+/// A merge commit is picked against its first parent (`-m 1`). A commit
+/// that is already there is refused, since picking it again does nothing.
+/// On a conflict git stops with the cherry-pick in progress and this fails
+/// with git's message.
+pub fn cherry_pick(repo: &Path, commit: &str) -> Result<()> {
+    check_name(commit)?;
+    if is_ancestor(repo, commit, "HEAD") {
+        bail!("{} is already on the checked-out branch", short(commit));
+    }
+    let mut args = vec!["cherry-pick"];
+    if is_merge(repo, commit)? {
+        args.extend(["-m", "1"]);
+    }
+    args.push(commit);
+    git(repo, &args, None).map(drop)
+}
+
+/// Makes a new commit that undoes `commit`: `git revert --no-edit`. A merge
+/// commit is reverted against its first parent (`-m 1`). On a conflict git
+/// stops with the revert in progress and this fails with git's message.
+pub fn revert(repo: &Path, commit: &str) -> Result<()> {
+    check_name(commit)?;
+    let mut args = vec!["revert", "--no-edit"];
+    if is_merge(repo, commit)? {
+        args.extend(["-m", "1"]);
+    }
+    args.push(commit);
+    git(repo, &args, None).map(drop)
+}
+
+/// Moves the checked-out branch (or a detached HEAD) to `commit`:
+/// `git reset --soft|--mixed|--hard`.
+pub fn reset(repo: &Path, commit: &str, mode: ResetMode) -> Result<()> {
+    check_name(commit)?;
+    git(repo, &["reset", mode.flag(), commit], None).map(drop)
+}
+
+/// How many commits on HEAD are not on `commit`: the ones the branch no
+/// longer has after a reset to `commit`.
+pub fn commits_after(repo: &Path, commit: &str) -> Result<usize> {
+    check_name(commit)?;
+    let range = format!("{commit}..HEAD");
+    let out = git(repo, &["rev-list", "--count", &range], None)?;
+    Ok(String::from_utf8_lossy(&out).trim().parse()?)
+}
+
+/// Checks out `commit` itself, with no branch: `git switch --detach`. Git
+/// refuses when uncommitted changes would be overwritten, and says so.
+pub fn checkout_detached(repo: &Path, commit: &str) -> Result<()> {
+    check_name(commit)?;
+    git(repo, &["switch", "--detach", commit], None).map(drop)
+}
+
+/// Whether `commit` has more than one parent.
+pub fn is_merge(repo: &Path, commit: &str) -> Result<bool> {
+    check_name(commit)?;
+    let out = git(repo, &["rev-list", "--parents", "-n", "1", commit], None)?;
+    Ok(String::from_utf8_lossy(&out).split_whitespace().count() > 2)
+}
+
+fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
+    git(repo, &["merge-base", "--is-ancestor", commit, of], None).is_ok()
+}
+
+fn short(commit: &str) -> &str {
+    commit.get(..8).unwrap_or(commit)
 }
 
 /// The remote tags are pushed to, as for `git push`.
@@ -342,5 +440,163 @@ mod tests {
 
         let err = push_tag(repo, "v2").unwrap_err().to_string();
         assert!(err.contains("no remote"), "{err}");
+    }
+
+    fn commit_file(repo: &Path, file: &str, text: &str, message: &str) -> String {
+        fs::write(repo.join(file), text).unwrap();
+        git(repo, &["add", "-A"], None).unwrap();
+        git(repo, &["commit", "-q", "-m", message], None).unwrap();
+        rev(repo, "HEAD")
+    }
+
+    fn rev(repo: &Path, name: &str) -> String {
+        let out = git(repo, &["rev-parse", name], None).unwrap();
+        String::from_utf8_lossy(&out).trim().to_string()
+    }
+
+    #[test]
+    fn cherry_pick_brings_a_commit_over_and_refuses_one_already_there() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        checkout(repo, "feature").unwrap();
+        let picked = commit_file(repo, "b.txt", "b\n", "add b");
+        checkout(repo, "main").unwrap();
+
+        cherry_pick(repo, &picked).unwrap();
+        assert!(repo.join("b.txt").exists());
+        assert_eq!(head_branch(repo), "main");
+        assert_ne!(rev(repo, "HEAD"), picked, "a new commit");
+
+        let first = rev(repo, "HEAD~1");
+        let err = cherry_pick(repo, &first).unwrap_err().to_string();
+        assert!(err.contains("already on the checked-out branch"), "{err}");
+        assert!(cherry_pick(repo, "--abort").is_err());
+    }
+
+    #[test]
+    fn cherry_pick_stops_on_a_conflict_and_leaves_it_in_progress() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        checkout(repo, "feature").unwrap();
+        let theirs = commit_file(repo, "a.txt", "feature\n", "feature a");
+        checkout(repo, "main").unwrap();
+        commit_file(repo, "a.txt", "main\n", "main a");
+
+        let err = format!("{:#}", cherry_pick(repo, &theirs).unwrap_err());
+        assert!(err.contains("git cherry-pick failed"), "{err}");
+        assert!(repo.join(".git/CHERRY_PICK_HEAD").exists());
+    }
+
+    #[test]
+    fn revert_undoes_a_commit_and_a_merge_against_its_first_parent() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        let added = commit_file(repo, "c.txt", "c\n", "add c");
+        revert(repo, &added).unwrap();
+        assert!(!repo.join("c.txt").exists());
+        assert!(!is_merge(repo, &added).unwrap());
+
+        checkout(repo, "feature").unwrap();
+        commit_file(repo, "f.txt", "f\n", "add f");
+        checkout(repo, "main").unwrap();
+        git(
+            repo,
+            &["merge", "-q", "--no-ff", "--no-edit", "feature"],
+            None,
+        )
+        .unwrap();
+        let merge_commit = rev(repo, "HEAD");
+        assert!(is_merge(repo, &merge_commit).unwrap());
+        assert!(repo.join("f.txt").exists());
+
+        revert(repo, &merge_commit).unwrap();
+        assert!(!repo.join("f.txt").exists());
+    }
+
+    #[test]
+    fn reset_soft_mixed_and_hard_keep_what_they_say() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        let first = rev(repo, "HEAD");
+        commit_file(repo, "b.txt", "b\n", "add b");
+        commit_file(repo, "c.txt", "c\n", "add c");
+        assert_eq!(commits_after(repo, &first).unwrap(), 2);
+        let staged = || {
+            let out = git(repo, &["diff", "--cached", "--name-only"], None).unwrap();
+            String::from_utf8_lossy(&out).trim().to_string()
+        };
+
+        reset(repo, &first, ResetMode::Soft).unwrap();
+        assert_eq!(rev(repo, "main"), first);
+        assert_eq!(staged(), "b.txt\nc.txt", "soft keeps the changes staged");
+        git(repo, &["commit", "-q", "-m", "b and c"], None).unwrap();
+
+        reset(repo, &first, ResetMode::Mixed).unwrap();
+        assert_eq!(staged(), "", "mixed unstages them");
+        assert!(repo.join("b.txt").exists(), "but keeps the files");
+        git(repo, &["add", "-A"], None).unwrap();
+        git(repo, &["commit", "-q", "-m", "b and c"], None).unwrap();
+
+        fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        reset(repo, &first, ResetMode::Hard).unwrap();
+        assert!(!repo.join("b.txt").exists());
+        let a = fs::read_to_string(repo.join("a.txt")).unwrap();
+        assert_eq!(a.trim_end(), "a", "hard drops the uncommitted change");
+        assert_eq!(head_branch(repo), "main");
+    }
+
+    #[test]
+    fn history_marks_the_commits_on_heads_first_parent_line() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        checkout(repo, "feature").unwrap();
+        let side = commit_file(repo, "f.txt", "f\n", "on feature\n\nMore words.");
+        checkout(repo, "main").unwrap();
+        commit_file(repo, "b.txt", "b\n", "on main");
+        git(
+            repo,
+            &["merge", "-q", "--no-ff", "--no-edit", "feature"],
+            None,
+        )
+        .unwrap();
+        checkout(repo, "feature").unwrap();
+        let later = commit_file(repo, "g.txt", "g\n", "later on feature");
+        checkout(repo, "main").unwrap();
+
+        let mut rows = Vec::new();
+        crate::repo::history(repo, 100, 100, |chunk| {
+            rows.extend(chunk);
+            true
+        })
+        .unwrap();
+        let row = |id: &str| {
+            let id = gix::ObjectId::from_hex(id.as_bytes()).unwrap();
+            rows.iter().find(|r| r.id == id).unwrap()
+        };
+        let on_line = |id: &str| row(id).on_head_line;
+        assert!(on_line(&rev(repo, "HEAD")));
+        assert!(on_line(&rev(repo, "HEAD~1")));
+        assert!(on_line(&rev(repo, "HEAD~2")));
+        assert!(
+            !on_line(&side),
+            "merged in, but not on the first-parent line"
+        );
+        assert!(!on_line(&later));
+
+        let message = crate::repo::commit_message(repo, row(&side).id).unwrap();
+        assert_eq!(message.trim_end(), "on feature\n\nMore words.");
+    }
+
+    #[test]
+    fn checkout_detached_leaves_no_branch_checked_out() {
+        let tmp = repo_with_branches();
+        let repo = tmp.path();
+        let first = rev(repo, "HEAD");
+        commit_file(repo, "b.txt", "b\n", "add b");
+
+        checkout_detached(repo, &first).unwrap();
+        assert!(git(repo, &["symbolic-ref", "-q", "HEAD"], None).is_err());
+        assert_eq!(rev(repo, "HEAD"), first);
+        assert!(!repo.join("b.txt").exists());
     }
 }

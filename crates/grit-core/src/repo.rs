@@ -93,6 +93,9 @@ pub struct CommitRow {
     /// The commit this work folder has checked out. Every worktree of a repo
     /// lists the same history; this row is what tells them apart.
     pub head: bool,
+    /// The commit is HEAD or on HEAD's first-parent line, so the checked-out
+    /// branch has it already and cherry-picking it makes no sense.
+    pub on_head_line: bool,
 }
 
 /// Commits reachable from HEAD and every local and remote branch, newest
@@ -114,6 +117,9 @@ pub fn history(
     let head = repo.head_id().ok().map(|id| id.detach());
     let walk = repo.rev_walk(tips).sorting(Sorting::DateOrder).all()?;
     let mut graph = Graph::new();
+    // The walk has children before parents, so following first parents from
+    // HEAD finds each commit on its line in turn.
+    let mut next_on_line = head;
     let mut rows = Vec::with_capacity(chunk);
     for (count, info) in walk.enumerate() {
         if count == limit {
@@ -123,6 +129,10 @@ pub fn history(
         let commit = info.object()?;
         let author = commit.author()?;
         let time = commit.time()?;
+        let on_head_line = next_on_line == Some(info.id);
+        if on_head_line {
+            next_on_line = info.parent_ids.first().copied();
+        }
         rows.push(CommitRow {
             id: info.id,
             short_id: info.id.to_hex_with_len(8).to_string(),
@@ -132,6 +142,7 @@ pub fn history(
             refs: labels.remove(&info.id).unwrap_or_default(),
             graph: graph.row(info.id, &info.parent_ids),
             head: head == Some(info.id),
+            on_head_line,
         });
         if rows.len() == chunk && !on_chunk(std::mem::replace(&mut rows, Vec::with_capacity(chunk)))
         {
@@ -142,6 +153,13 @@ pub fn history(
         on_chunk(rows);
     }
     Ok(())
+}
+
+/// The whole message of commit `id`, subject and body.
+pub fn commit_message(path: &Path, id: gix::ObjectId) -> Result<String> {
+    let repo = gix::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let commit = repo.find_commit(id)?;
+    Ok(commit.message_raw_sloppy().to_string())
 }
 
 /// The walk's start points, and the ref labels for each commit.
