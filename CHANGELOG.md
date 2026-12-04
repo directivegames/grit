@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.6.10 (2026-12-04)
+
+- Worktrees fold under their repo again, as before 0.6.9.
+
 ## 0.6.9 (2026-12-04)
 
 - grit fetches in the background: pinned repos every 5 minutes, the others every 30, counted from the last fetch from anywhere. It never asks for a password; a remote that needs one waits until you fetch it yourself.
