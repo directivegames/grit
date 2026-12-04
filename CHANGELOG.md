@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.1 (2026-12-04)
+
+- Worktrees: right-click a repo or worktree for New worktree…, or a branch in the refs for New worktree for…. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. Prune worktrees forgets ones whose folder is gone.
+- Files: a third tab (Ctrl+3) shows every file and folder in the work folder. Click a file to see its text or its preview. Ignored files are dimmed and changed files show their status letter. The search box (Ctrl+F) finds files by name anywhere in the folder.
+
 ## 0.7.0 (2026-12-04)
 
 - Hunks and lines: stage, unstage or discard one hunk with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff.
