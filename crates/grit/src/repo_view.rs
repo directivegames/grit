@@ -2097,13 +2097,49 @@ impl RepoView {
             Page::Files => 2,
         };
         let view = cx.entity().downgrade();
+        // An icon before each label, text a size bigger than the panel
+        // headers under it and the open page in bold, so the page switcher
+        // stands out. The label is a child, as a tab sets its own label's
+        // text size. Every label keeps the width of its bold text, so the
+        // tabs do not move when another one is picked.
+        let tab = |ix: usize, icon: &'static str, label: SharedString| {
+            let shown = div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(ix == selected, |this| {
+                    this.font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(label.clone());
+            Tab::new()
+                .prefix(Icon::empty().path(icon))
+                .aria_label(label.clone())
+                .child(
+                    div()
+                        .relative()
+                        .text_base()
+                        .child(
+                            div()
+                                .invisible()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(label),
+                        )
+                        .child(shown),
+                )
+        };
         TabBar::new("repo-tabs")
             .underline()
-            .small()
+            .large()
             .selected_index(selected)
-            .child(Tab::new().label(format!("Local changes ({count})")))
-            .child(Tab::new().label("Commits"))
-            .child(Tab::new().label("Files"))
+            .child(tab(
+                0,
+                "icons/file-pen-line.svg",
+                format!("Local changes ({count})").into(),
+            ))
+            .child(tab(1, "icons/git-commit-horizontal.svg", "Commits".into()))
+            .child(tab(2, "icons/folder-tree.svg", "Files".into()))
             .on_click(move |ix, window, cx| {
                 let page = match *ix {
                     0 => Page::Local,
