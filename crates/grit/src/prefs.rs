@@ -41,6 +41,12 @@ pub fn commit_scope(path: &Path, cx: &App) -> Scope {
         .unwrap_or_default()
 }
 
+/// Whether the repo list shows the submodule at `path`.
+pub fn submodule_shown(path: &Path, cx: &App) -> bool {
+    cx.try_global::<Store>()
+        .is_some_and(|store| store.settings.submodule_shown(path))
+}
+
 /// The size of panel `key`: as the user last dragged it, else `default`.
 pub fn panel_size(key: &str, default: f32, cx: &App) -> Pixels {
     let saved = cx

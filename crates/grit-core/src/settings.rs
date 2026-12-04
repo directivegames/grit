@@ -2,7 +2,7 @@
 //! the sizes of the panels.
 //! Saved as `settings.json` next to the repo list.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -43,8 +43,9 @@ pub struct Settings {
     pub preview: BTreeMap<String, bool>,
     /// The repo list shows the Pinned tab rather than every repo.
     pub pinned_tab: bool,
-    /// The repo list leaves out submodules, unless the filter finds them.
-    pub hide_submodules: bool,
+    /// The submodules the repo list shows, by path. The others show only
+    /// while the filter finds them.
+    pub shown_submodules: BTreeSet<String>,
     /// The repo list on the left is hidden, so the open repo has the whole window.
     pub hide_sidebar: bool,
     /// The work folder open last, so the next start opens it again.
@@ -77,7 +78,7 @@ impl Default for Settings {
             panels: BTreeMap::new(),
             preview: BTreeMap::new(),
             pinned_tab: false,
-            hide_submodules: false,
+            shown_submodules: BTreeSet::new(),
             hide_sidebar: false,
             last_open: None,
             window: None,
@@ -104,6 +105,24 @@ impl Settings {
         } else {
             self.commit_scopes.insert(key, scope);
         }
+    }
+
+    /// Whether the repo list shows the submodule at `path`.
+    pub fn submodule_shown(&self, path: &Path) -> bool {
+        self.shown_submodules.contains(&folder_key(path))
+    }
+
+    /// Puts the submodule at `path` in the repo list.
+    pub fn show_submodule(&mut self, path: &Path) {
+        self.shown_submodules.insert(folder_key(path));
+    }
+
+    /// Takes the submodule at `path` off the repo list, with the submodules
+    /// inside it, as their rows hang under its row.
+    pub fn hide_submodule(&mut self, path: &Path) {
+        let key = folder_key(path);
+        self.shown_submodules
+            .retain(|shown| !Path::new(shown).starts_with(&key));
     }
 
     /// The settings file that goes with the repo list in `library_file`.
@@ -145,7 +164,7 @@ pub fn clamp_scale(scale: f32) -> f32 {
 
 /// A work folder's key in the settings: its path, in lower case on Windows,
 /// where paths ignore case.
-fn folder_key(path: &Path) -> String {
+pub fn folder_key(path: &Path) -> String {
     let text = crate::scan::normalize(path).to_string_lossy().into_owned();
     if cfg!(windows) {
         text.to_lowercase()
@@ -173,7 +192,7 @@ mod tests {
             panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
             preview: BTreeMap::from([("markdown".to_string(), true)]),
             pinned_tab: true,
-            hide_submodules: true,
+            shown_submodules: BTreeSet::from(["atlas".to_string()]),
             hide_sidebar: true,
             last_open: Some(tmp.path().join("atlas")),
             window: Some(WindowPlace {
@@ -214,6 +233,32 @@ mod tests {
         }
         settings.set_commit_scope(&a, Scope::All);
         assert_eq!(settings.commit_scopes.len(), 1);
+    }
+
+    #[test]
+    fn a_shown_submodule_is_kept_and_hiding_it_hides_the_ones_inside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = tmp.path().join("app").join("libs");
+        let inner = outer.join("deep");
+        let other = tmp.path().join("app").join("libs-two");
+        for dir in [&inner, &other] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let mut settings = Settings::default();
+        assert!(!settings.submodule_shown(&outer));
+        settings.show_submodule(&outer);
+        settings.show_submodule(&inner);
+        settings.show_submodule(&other);
+        assert!(settings.submodule_shown(&inner));
+        if cfg!(windows) {
+            let upper = PathBuf::from(outer.to_string_lossy().to_uppercase());
+            assert!(settings.submodule_shown(&upper));
+        }
+        settings.hide_submodule(&outer);
+        assert!(!settings.submodule_shown(&outer));
+        assert!(!settings.submodule_shown(&inner));
+        // A folder whose name only starts the same stays.
+        assert!(settings.submodule_shown(&other));
     }
 
     #[test]

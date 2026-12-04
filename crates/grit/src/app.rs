@@ -1,7 +1,7 @@
 //! The window: tracked repos and their worktrees on the left, the selected
 //! one on the right, both always on screen.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -16,7 +16,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, Theme, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, Theme, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -24,7 +24,7 @@ use gpui_kit::*;
 use crate::zoom::upx;
 use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
-use grit_core::settings::{SCALE_STEP, Settings, ThemeChoice};
+use grit_core::settings::{self, SCALE_STEP, Settings, ThemeChoice};
 
 use crate::confirm::{Question, confirm};
 use crate::diff_view::tree_selection;
@@ -79,8 +79,9 @@ pub struct GritApp {
     tree: Entity<TreeState>,
     /// The tree shows only the pinned repos and folders.
     pinned_tab: bool,
-    /// The tree leaves out submodules, unless the filter finds them.
-    hide_submodules: bool,
+    /// The submodules the tree shows, by `settings::folder_key`. The others
+    /// show only while the filter finds them.
+    shown_submodules: BTreeSet<String>,
     /// The left pane and everything in it, to tell whether Ctrl+1 and
     /// Ctrl+2 switch its tabs or the repo view's.
     sidebar_focus: FocusHandle,
@@ -171,6 +172,9 @@ pub fn bind_keys(cx: &mut App) {
 /// Ctrl+Right move between the panels instead. With it off, the list always shows, even if
 /// it was hidden when grit last closed.
 const SPACE_HIDES_REPO_LIST: bool = false;
+
+/// The menu item and button that take a submodule off the repo list.
+const HIDE_SUBMODULE: &str = "Hide from the list";
 
 /// How often grit looks for repos to fetch in the background, and how
 /// long pinned repos and the rest go between fetches.
@@ -285,7 +289,7 @@ impl GritApp {
             submodules: HashMap::new(),
             tree,
             pinned_tab: settings.pinned_tab,
-            hide_submodules: settings.hide_submodules,
+            shown_submodules: settings.shown_submodules.clone(),
             hide_sidebar: settings.hide_sidebar && SPACE_HIDES_REPO_LIST,
             focus_before_list: None,
             sidebar_slide: None,
@@ -359,9 +363,10 @@ impl GritApp {
     /// initialized first.
     fn open_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
         let id = work_folder_id(path);
-        // A hidden submodule opened from the refs tree: show them again.
-        if self.hide_submodules && !self.nodes.contains_key(&id) && self.is_submodule(path) {
-            self.set_hide_submodules(false, cx);
+        // A submodule opened from the refs tree goes in the list.
+        if self.is_submodule(path) && !self.submodule_shown(path) {
+            self.remember_submodule(path, true, cx);
+            self.rebuild_tree(cx);
         }
         match self.nodes.get(&id).cloned() {
             Some(Node::WorkFolder { missing: false, .. }) => {
@@ -989,7 +994,6 @@ impl GritApp {
             return true;
         }
         match key {
-            "h" => self.set_hide_submodules(!self.hide_submodules, cx),
             "b" => {
                 if let Some(view) = view {
                     view.update(cx, |view, cx| view.toggle_scope(cx));
@@ -1190,13 +1194,17 @@ impl GritApp {
         let Node::WorkFolder {
             path,
             branch,
+            kind,
             missing: false,
             parent,
-            ..
         } = node
         else {
             return false;
         };
+        // A submodule the filter found stays in the list once opened.
+        if kind == FolderKind::Submodule && !self.submodule_shown(&path) {
+            self.remember_submodule(&path, true, cx);
+        }
         if self.selected.as_ref() != Some(&path) || !self.views.contains_key(&path) {
             match self.views.get(&path) {
                 // Back to a repo opened before: its view is ready, its status may be old.
@@ -1222,6 +1230,9 @@ impl GritApp {
                         &view,
                         |this, _, event: &RepoViewEvent, cx| match event {
                             RepoViewEvent::Open(path) => this.open_folder(path, cx),
+                            RepoViewEvent::ShowSubmodule(path, show) => {
+                                this.show_submodule(path, *show, cx)
+                            }
                             RepoViewEvent::SubmodulesChanged => {
                                 let repos = all_repos(&this.library);
                                 this.load_worktrees(repos, cx);
@@ -1365,11 +1376,59 @@ impl GritApp {
             .collect()
     }
 
-    /// Shows or hides submodules in the repo list, and remembers which.
-    fn set_hide_submodules(&mut self, hide: bool, cx: &mut Context<Self>) {
-        self.hide_submodules = hide;
-        self.save_settings(cx, |s| s.hide_submodules = hide);
+    /// Whether the repo list shows the submodule at `path`.
+    fn submodule_shown(&self, path: &Path) -> bool {
+        self.shown_submodules.contains(&settings::folder_key(path))
+    }
+
+    /// Saves whether the repo list shows the submodule at `path`, without
+    /// drawing the list again. Hiding one hides the ones inside it too.
+    fn remember_submodule(&mut self, path: &Path, show: bool, cx: &mut Context<Self>) {
+        self.save_settings(cx, |s| {
+            if show {
+                s.show_submodule(path);
+            } else {
+                s.hide_submodule(path);
+            }
+        });
+        self.shown_submodules = prefs::get(cx).shown_submodules.clone();
+    }
+
+    /// Puts the submodule at `path` in the repo list, or takes it off. When
+    /// the open work folder goes with it, the folder that holds it opens.
+    fn show_submodule(&mut self, path: &Path, show: bool, cx: &mut Context<Self>) {
+        self.remember_submodule(path, show, cx);
         self.rebuild_tree(cx);
+        let open_inside = self
+            .selected
+            .as_ref()
+            .is_some_and(|open| open.starts_with(path));
+        if !show
+            && open_inside
+            && let Some(parent) = self.submodule_parent(path)
+        {
+            // Its row may be selected already, which opens nothing.
+            if let Some(node) = self.nodes.get(&work_folder_id(&parent)).cloned() {
+                self.open_node(node, cx);
+            }
+            self.open_folder(&parent, cx);
+        }
+    }
+
+    /// The work folder that holds the submodule at `path`.
+    fn submodule_parent(&self, path: &Path) -> Option<PathBuf> {
+        fn find(folder: &Path, list: &[Submodule], path: &Path) -> Option<PathBuf> {
+            list.iter().find_map(|m| {
+                if m.path == path {
+                    Some(folder.to_path_buf())
+                } else {
+                    find(&m.path, &m.children, path)
+                }
+            })
+        }
+        self.submodules
+            .iter()
+            .find_map(|(folder, list)| find(folder, list, path))
     }
 
     /// Hides or shows the repo list. Showing it gives it the keys; hiding
@@ -1677,7 +1736,9 @@ impl GritApp {
 
     /// Rows for the submodules of the work folder `folder`, each with the
     /// submodules inside it. `list` is given for those inside a submodule.
-    /// While submodules are hidden, only the ones the filter finds show.
+    /// A submodule shows once it was opened, until it is hidden; while the
+    /// filter has text, the ones it finds show too. A row also shows for a
+    /// shown submodule inside it.
     fn submodule_items(
         &self,
         folder: &Path,
@@ -1685,16 +1746,17 @@ impl GritApp {
         keep_all: bool,
         nodes: &mut HashMap<SharedString, Node>,
     ) -> Vec<TreeItem> {
-        if self.hide_submodules && self.query.is_empty() {
-            return Vec::new();
-        }
-        let keep_all = keep_all && !self.hide_submodules;
         let list = list
             .or_else(|| self.submodules.get(folder).map(Vec::as_slice))
             .unwrap_or_default();
         list.iter()
             .filter_map(|module| {
-                let keep = keep_all || self.matches(&module.name);
+                let shown = self.submodule_shown(&module.path);
+                let keep = if self.query.is_empty() {
+                    shown
+                } else {
+                    (keep_all && shown) || self.matches(&module.name)
+                };
                 let inner = self.submodule_items(&module.path, Some(&module.children), keep, nodes);
                 if !keep && inner.is_empty() {
                     return None;
@@ -1747,23 +1809,6 @@ impl GritApp {
                     .loading(self.rescanning)
                     .disabled(self.rescanning || self.library.entries.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
-            )
-            .child(
-                Button::new("submodules")
-                    .icon(Icon::empty().path("icons/package.svg"))
-                    .ghost()
-                    .selected(!self.hide_submodules)
-                    .tooltip(crate::shortcuts::tip(
-                        if self.hide_submodules {
-                            "Show submodules"
-                        } else {
-                            "Hide submodules"
-                        },
-                        "Ctrl+Shift+H",
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.set_hide_submodules(!this.hide_submodules, cx);
-                    })),
             )
             .child({
                 let picker = self.theme_picker.clone();
@@ -1829,6 +1874,7 @@ impl GritApp {
             .map(|w| w.path.clone())
             .collect();
         let pinned_rows = (!self.pinned_tab).then(|| self.pinned_rows.clone());
+        let row_app = app.clone();
         let rows = tree(&self.tree, move |ix, entry, tree_selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
             let item = entry.item();
@@ -1886,6 +1932,30 @@ impl GritApp {
                 Some(Node::WorkFolder { path, .. }) => locked.contains(path),
                 _ => false,
             };
+            // A submodule row has a button to take it off the list, shown
+            // while the pointer is on the row.
+            let hide = match nodes.get(&item.id) {
+                Some(Node::WorkFolder {
+                    path,
+                    kind: FolderKind::Submodule,
+                    ..
+                }) => {
+                    let (app, path) = (row_app.clone(), path.clone());
+                    Some(
+                        Button::new(("hide-submodule", ix))
+                            .icon(Icon::empty().path("icons/eye-off.svg"))
+                            .ghost()
+                            .xsmall()
+                            .tooltip(HIDE_SUBMODULE)
+                            .on_click(move |_, _, cx| {
+                                let _ =
+                                    app.update(cx, |app, cx| app.show_submodule(&path, false, cx));
+                            }),
+                    )
+                }
+                _ => None,
+            };
+            let row_group = SharedString::from(format!("repo-row-{ix}"));
             let indent = upx(6. + 14. * entry.depth() as f32);
             // A row that folds has a chevron, as in the refs tree.
             let chevron = if entry.is_folder() {
@@ -1921,6 +1991,7 @@ impl GritApp {
                 })
                 .child(
                     h_flex()
+                        .group(row_group.clone())
                         .w_full()
                         .gap_1p5()
                         .text_sm()
@@ -1938,6 +2009,12 @@ impl GritApp {
                         )
                         .when(dim, |el| el.child(div().text_xs().child(why_dim)))
                         .child(div().flex_1())
+                        .children(hide.map(|button| {
+                            div()
+                                .invisible()
+                                .group_hover(row_group.clone(), |el| el.visible())
+                                .child(button)
+                        }))
                         .children(
                             sync.and_then(|(ahead, behind)| sync_counts(ahead, behind, theme)),
                         )
@@ -1994,8 +2071,23 @@ impl GritApp {
             {
                 menu = worktree_items(menu, &app, folder, *kind, *missing, cx);
             }
+            if let Node::WorkFolder {
+                path,
+                kind: FolderKind::Submodule,
+                ..
+            } = node
+            {
+                let (app, path) = (app.clone(), path.clone());
+                return menu
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(HIDE_SUBMODULE).on_click(move |_, _, cx| {
+                            let _ = app.update(cx, |app, cx| app.show_submodule(&path, false, cx));
+                        }),
+                    );
+            }
             // Repos and folders can be pinned and come off the list;
-            // worktrees and submodules belong to their repo.
+            // worktrees belong to their repo.
             let Some(path) = removable(node) else {
                 return menu;
             };

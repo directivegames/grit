@@ -21,6 +21,7 @@ use grit_core::ObjectId;
 use grit_core::branch;
 use grit_core::refs::{self, Refs};
 use grit_core::repo::Scope;
+use grit_core::submodule;
 
 /// What the user asked for in the refs tree. The repo view asks before a
 /// change and runs it.
@@ -41,6 +42,8 @@ pub enum RefsEvent {
     },
     /// Open the submodule at this path in the work folder.
     OpenSubmodule(String),
+    /// Put the submodule at this path in the repo list, or take it off.
+    ShowSubmodule(String, bool),
     /// Make a branch that starts at this branch (`main`, `origin/main`).
     NewBranch(String),
     /// Make a worktree with this branch checked out. A remote branch comes
@@ -634,6 +637,7 @@ impl Render for RefsPanel {
             let menu_nodes = self.nodes.clone();
             let panel = cx.entity().downgrade();
             let menu_panel = panel.clone();
+            let repo = self.repo.clone();
             let head = self.head_branch();
             let remote = self.tag_remote.clone();
             let scope = self.scope.clone();
@@ -735,7 +739,7 @@ impl Render for RefsPanel {
                             .children(sync),
                     )
             })
-            .context_menu(move |_ix, entry, menu, _window, _cx| {
+            .context_menu(move |_ix, entry, menu, _window, cx| {
                 let id = entry.item().id.clone();
                 let Some(node) = menu_nodes.get(&id) else {
                     return menu;
@@ -968,6 +972,20 @@ impl Render for RefsPanel {
                             format!("Open {path}"),
                             with(path, RefsEvent::OpenSubmodule),
                         ))
+                        .item({
+                            let folder = submodule::folder_of(&repo, path);
+                            let show = !crate::prefs::submodule_shown(&folder, cx);
+                            let label = if show {
+                                "Show in the repo list"
+                            } else {
+                                "Hide from the repo list"
+                            };
+                            let path = path.clone();
+                            item(
+                                label.into(),
+                                Rc::new(move || RefsEvent::ShowSubmodule(path.clone(), show)),
+                            )
+                        })
                         .item(item(
                             format!("Update {path}"),
                             with(path, |p| RefsEvent::UpdateSubmodule(Some(p))),

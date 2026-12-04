@@ -248,6 +248,8 @@ impl Render for GraphDrag {
 pub enum RepoViewEvent {
     /// Open the work folder at this path: a submodule, or the repo holding one.
     Open(PathBuf),
+    /// Put the submodule at this path in the repo list, or take it off.
+    ShowSubmodule(PathBuf, bool),
     /// A submodule was added, removed or checked out: read them again.
     SubmodulesChanged,
     /// `git worktree add` from the refs tree finished: the new folder, or
@@ -941,6 +943,10 @@ impl RepoView {
             RefsEvent::Show(id) => self.jump(*id, cx),
             RefsEvent::OpenSubmodule(name) => {
                 cx.emit(RepoViewEvent::Open(submodule::folder_of(&self.path, name)));
+            }
+            RefsEvent::ShowSubmodule(name, show) => {
+                let folder = submodule::folder_of(&self.path, name);
+                cx.emit(RepoViewEvent::ShowSubmodule(folder, *show));
             }
             RefsEvent::ShowOnly(scope) => {
                 self.set_scope(scope.clone(), cx);

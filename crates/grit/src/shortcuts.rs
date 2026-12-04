@@ -71,7 +71,6 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         "View",
         &[
             ("F5", "Read the repo again"),
-            ("Ctrl+Shift+H", "Hide or show submodules"),
             ("Ctrl+Shift+T", "Themes"),
             ("Ctrl+Shift+E", crate::app::REVEAL),
             ("Ctrl+Shift+G", "Open on the remote's website"),
