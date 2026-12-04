@@ -24,6 +24,7 @@ use crate::skin::{self, Part};
 use crate::zoom;
 use crate::zoom::upx;
 use grit_core::ObjectId;
+use grit_core::branch::ResetMode;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::repo::{self, CommitRow, RefKind};
 use grit_core::watch::{self, GitWatcher};
@@ -63,6 +64,108 @@ impl RemoteOp {
 pub enum Page {
     Local,
     Commits,
+}
+
+/// What the right-click menu of a commit in the history does to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommitAction {
+    CherryPick,
+    Revert,
+    Reset(ResetMode),
+    CheckOut,
+    CopyHash,
+    CopyMessage,
+}
+
+/// What the right-click menu of one commit row needs to know.
+#[derive(Clone)]
+struct CommitMenu {
+    ix: usize,
+    view: WeakEntity<RepoView>,
+    /// The checked-out branch, or "HEAD" when it is detached.
+    head: SharedString,
+    on_head_line: bool,
+    merge: bool,
+    /// This commit is checked out already, with no branch.
+    detached_here: bool,
+}
+
+impl CommitMenu {
+    fn item(&self, label: impl Into<SharedString>, action: CommitAction) -> PopupMenuItem {
+        let (view, ix) = (self.view.clone(), self.ix);
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            let _ = view.update(cx, |this, cx| this.commit_action(ix, action, window, cx));
+        })
+    }
+}
+
+/// The question before resetting `head` to commit `short`. `after` is how
+/// many commits leave the branch, `changed` how many files have uncommitted
+/// changes. Hard loses both, so it says so in red; Soft and Mixed keep them.
+fn reset_question(
+    mode: ResetMode,
+    head: &str,
+    short: &str,
+    after: usize,
+    changed: usize,
+) -> Question {
+    let commits = match after {
+        1 => "the commit after it".to_string(),
+        n => format!("the {n} commits after it"),
+    };
+    let moves = format!("Moves {head} to {short}.");
+    match mode {
+        ResetMode::Hard => {
+            let mut body = format!("{moves} The work folder is made to match it.");
+            body.push_str(&match changed {
+                0 => " There are no uncommitted changes.".to_string(),
+                1 => " Uncommitted changes in 1 file are lost.".to_string(),
+                n => format!(" Uncommitted changes in {n} files are lost."),
+            });
+            if after > 0 {
+                body.push_str(&format!(
+                    " {} leave {head} and are lost, unless another branch or tag has them.",
+                    capitalize(&commits)
+                ));
+            }
+            Question {
+                title: format!("Reset {head} to {short} and discard changes?").into(),
+                body: body.into(),
+                ok: "Reset Hard".into(),
+                danger: true,
+            }
+        }
+        ResetMode::Mixed | ResetMode::Soft => {
+            let how = if mode == ResetMode::Soft {
+                "staged"
+            } else {
+                "unstaged"
+            };
+            let kept = if after > 0 {
+                format!(
+                    " The changes of {commits} stay in the work folder, {how}, with any you have now."
+                )
+            } else if mode == ResetMode::Mixed {
+                " Staged changes are unstaged; nothing else changes.".to_string()
+            } else {
+                String::new()
+            };
+            Question {
+                title: format!("Reset {head} to {short} ({})?", mode.name()).into(),
+                body: format!("{moves}{kept}").into(),
+                ok: "Reset".into(),
+                danger: false,
+            }
+        }
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// Rows per chunk sent from the history thread. The first chunk is on screen
@@ -961,6 +1064,112 @@ impl RepoView {
         });
     }
 
+    /// Runs `action` from the right-click menu on commit row `ix`. Checking
+    /// out and resetting ask first; cherry-pick and revert make a new commit,
+    /// so they just run, and a conflict shows git's message.
+    fn commit_action(
+        &mut self,
+        ix: usize,
+        action: CommitAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.commits.get(ix) else {
+            return;
+        };
+        let (id, target, short) = (row.id, row.id.to_string(), row.short_id.clone());
+        let merge = row.graph.merge;
+        let head = self
+            .head_branch(cx)
+            .unwrap_or_else(|| "the detached HEAD".into());
+        let view = cx.entity().downgrade();
+        match action {
+            CommitAction::CopyHash => {
+                cx.write_to_clipboard(ClipboardItem::new_string(target));
+            }
+            CommitAction::CopyMessage => {
+                let path = self.path.clone();
+                let task = cx.background_spawn(async move { repo::commit_message(&path, id) });
+                cx.spawn(async move |_, cx| {
+                    if let Ok(message) = task.await {
+                        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
+                    }
+                })
+                .detach();
+            }
+            CommitAction::CherryPick => {
+                let done = format!("Cherry-picked {short} onto {head}");
+                self.run_git(None, done.into(), cx, move |path| {
+                    branch::cherry_pick(path, &target)
+                });
+            }
+            CommitAction::Revert => {
+                let done = if merge {
+                    format!("Reverted merge {short} against its first parent")
+                } else {
+                    format!("Reverted {short}")
+                };
+                self.run_git(None, done.into(), cx, move |path| {
+                    branch::revert(path, &target)
+                });
+            }
+            CommitAction::CheckOut => {
+                let question = Question {
+                    title: format!("Check out commit {short}?").into(),
+                    body: "This checks out the commit itself, not a branch, so HEAD becomes \
+                        detached. Commits made there belong to no branch and are easy to lose: \
+                        make a branch to keep them. Check out a branch to go back."
+                        .into(),
+                    ok: "Check out".into(),
+                    danger: false,
+                };
+                confirm(question, window, cx, move |_, cx| {
+                    let target = target.clone();
+                    let done = format!("Checked out {short}; HEAD is detached");
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_git(None, done.into(), cx, move |path| {
+                            branch::checkout_detached(path, &target)
+                        })
+                    });
+                });
+            }
+            CommitAction::Reset(mode) => {
+                let changed = self
+                    .changes
+                    .as_ref()
+                    .and_then(|c| c.read(cx).status())
+                    .map(|s| {
+                        let mut paths: Vec<&str> = (s.staged.iter().chain(&s.unstaged))
+                            .map(|e| e.path.as_str())
+                            .collect();
+                        paths.sort_unstable();
+                        paths.dedup();
+                        paths.len()
+                    })
+                    .unwrap_or(0);
+                let path = self.path.clone();
+                let check = target.clone();
+                let task = cx.background_spawn(async move { branch::commits_after(&path, &check) });
+                cx.spawn_in(window, async move |this, cx| {
+                    let after = task.await.unwrap_or(0);
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        let question = reset_question(mode, &head, &short, after, changed);
+                        confirm(question, window, cx, move |_, cx| {
+                            let target = target.clone();
+                            let done = format!("Reset {head} to {short} ({})", mode.name());
+                            let _ = view.update(cx, |this, cx| {
+                                this.run_git(None, done.into(), cx, move |path| {
+                                    branch::reset(path, &target, mode)
+                                })
+                            });
+                        });
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
     /// Asks for a branch name, then makes the branch at `start` (a branch or
     /// commit, shown as `from`), and checks it out if the box is ticked.
     fn open_branch_dialog(
@@ -1743,6 +1952,9 @@ impl RepoView {
         }
         let graph = self.graph_column(cx);
         let view = cx.entity().downgrade();
+        let branch = self.head_branch(cx);
+        let detached = branch.is_none();
+        let head: SharedString = branch.unwrap_or_else(|| "HEAD".into()).into();
         range
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
             .map(|(ix, row)| {
@@ -1767,8 +1979,22 @@ impl RepoView {
                     }))
                     .context_menu({
                         let view = view.clone();
-                        move |menu, _, _| {
+                        let info = CommitMenu {
+                            ix,
+                            view: view.clone(),
+                            head: head.clone(),
+                            on_head_line: row.on_head_line,
+                            merge: row.graph.merge,
+                            detached_here: row.head && detached,
+                        };
+                        move |menu, window, cx| {
                             let (tag_view, branch_view) = (view.clone(), view.clone());
+                            let reset = info.clone();
+                            let revert = if info.merge {
+                                "Revert merge against its first parent"
+                            } else {
+                                "Revert commit"
+                            };
                             menu.item(PopupMenuItem::new("Create branch here…").on_click(
                                 move |_, window, cx| {
                                     let _ = branch_view.update(cx, |this, cx| {
@@ -1783,15 +2009,44 @@ impl RepoView {
                                     });
                                 },
                             ))
+                            .item(PopupMenuItem::new("Create tag here…").on_click(
+                                move |_, window, cx| {
+                                    let _ = tag_view.update(cx, |this, cx| {
+                                        this.open_tag_dialog(ix, window, cx)
+                                    });
+                                },
+                            ))
+                            .separator()
                             .item(
-                                PopupMenuItem::new("Create tag here…").on_click(
-                                    move |_, window, cx| {
-                                        let _ = tag_view.update(cx, |this, cx| {
-                                            this.open_tag_dialog(ix, window, cx)
-                                        });
-                                    },
-                                ),
+                                info.item("Check out this commit…", CommitAction::CheckOut)
+                                    .disabled(info.detached_here),
                             )
+                            .item(
+                                info.item(
+                                    format!("Cherry-pick onto {}", info.head),
+                                    CommitAction::CherryPick,
+                                )
+                                .disabled(info.on_head_line),
+                            )
+                            .item(info.item(revert, CommitAction::Revert))
+                            .submenu(
+                                format!("Reset {} to here", info.head),
+                                window,
+                                cx,
+                                move |menu, _, _| {
+                                    let item =
+                                        |label, mode| reset.item(label, CommitAction::Reset(mode));
+                                    menu.item(item("Soft: keep changes staged…", ResetMode::Soft))
+                                        .item(item(
+                                            "Mixed: keep changes unstaged…",
+                                            ResetMode::Mixed,
+                                        ))
+                                        .item(item("Hard: discard changes…", ResetMode::Hard))
+                                },
+                            )
+                            .separator()
+                            .item(info.item("Copy commit hash", CommitAction::CopyHash))
+                            .item(info.item("Copy message", CommitAction::CopyMessage))
                         }
                     })
                     .child(graph_cell(&row.graph, graph, ring_fill))
