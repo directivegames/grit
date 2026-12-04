@@ -3,7 +3,9 @@
 //!
 //! Files can be picked several at a time, as in a file manager: Ctrl-click
 //! (Cmd-click on macOS) adds or removes one, Shift-click picks a range. The
-//! picked files are staged, unstaged or discarded together.
+//! picked files are staged, unstaged or discarded together. Hunks and
+//! lines picked in the diff of a file are staged, unstaged or discarded on
+//! their own.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -16,11 +18,14 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use grit_core::patch::{self, PartAction};
 use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
 use crate::confirm::{Question, confirm, describe_files};
-use crate::diff_view::{DiffView, PathLayout, PreviewFile, diff_title, file_row, tint_header};
+use crate::diff_view::{
+    DiffEvent, DiffView, Parts, PathLayout, PreviewFile, diff_title, file_row, tint_header,
+};
 use crate::file_menu::file_items;
 use crate::nav;
 use crate::zoom::upx;
@@ -78,6 +83,7 @@ pub struct ChangesPanel {
     _status_task: Option<Task<()>>,
     _diff_task: Option<Task<()>>,
     _action_task: Option<Task<()>>,
+    _diff_events: Subscription,
 }
 
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
@@ -89,6 +95,10 @@ impl ChangesPanel {
                 .placeholder("Commit message")
                 .rows(4)
         });
+        let diff = cx.new(DiffView::new);
+        let diff_events = cx.subscribe_in(&diff, window, |this, _, event, window, cx| {
+            this.apply_part(event, window, cx)
+        });
         let mut this = Self {
             repo,
             status: None,
@@ -97,7 +107,7 @@ impl ChangesPanel {
             marked: BTreeSet::new(),
             marked_side: Side::Unstaged,
             hovered: None,
-            diff: cx.new(DiffView::new),
+            diff,
             message,
             amend: false,
             busy: None,
@@ -109,6 +119,7 @@ impl ChangesPanel {
             _status_task: None,
             _diff_task: None,
             _action_task: None,
+            _diff_events: diff_events,
         };
         this.refresh(cx);
         this
@@ -313,6 +324,11 @@ impl ChangesPanel {
         let repo = self.repo.clone();
         let title = diff_title(&entry.path, entry.old_path.as_deref());
         let staged = side == Side::Staged;
+        let parts = patch::can_pick(&entry).then_some(if staged {
+            Parts::Staged
+        } else {
+            Parts::Unstaged
+        });
         let file = PreviewFile {
             repo: repo.clone(),
             path: entry.path.clone(),
@@ -324,8 +340,10 @@ impl ChangesPanel {
         self._diff_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.diff
-                    .update(cx, |d, cx| d.set(title, result, Some(file), cx))
+                this.diff.update(cx, |d, cx| {
+                    d.set(title, result, Some(file), cx);
+                    d.allow_parts(parts, cx);
+                })
             });
         }));
         cx.notify();
@@ -450,6 +468,60 @@ impl ChangesPanel {
                 });
             },
         );
+    }
+
+    /// Stages, unstages or discards hunks or lines picked in the diff of the
+    /// selected file. Discarding asks first.
+    fn apply_part(&mut self, event: &DiffEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let DiffEvent::Apply {
+            action,
+            diff,
+            lines,
+            hunk,
+        } = event;
+        let Some((side, path)) = self.selected.clone() else {
+            return;
+        };
+        if self.busy.is_some() || action.staged() != (side == Side::Staged) {
+            return;
+        }
+        let Some(entry) = self.entry(side, &path) else {
+            return;
+        };
+        let count = lines.len();
+        let (action, diff, lines) = (*action, diff.clone(), lines.clone());
+        let work = move |repo: PathBuf| patch::apply_part(&repo, &entry, action, &diff, &lines);
+        match action {
+            PartAction::Stage => self.run("Staging…", cx, work),
+            PartAction::Unstage => self.run("Unstaging…", cx, work),
+            PartAction::Discard => {
+                let (title, what) = if *hunk {
+                    ("Discard hunk?", "This hunk".to_string())
+                } else if count == 1 {
+                    ("Discard line?", "This line".to_string())
+                } else {
+                    ("Discard lines?", format!("These {count} lines"))
+                };
+                let this = cx.entity().downgrade();
+                confirm(
+                    Question {
+                        title: title.into(),
+                        body: format!(
+                            "{what} of {path} will be lost from the work folder. This cannot be undone."
+                        )
+                        .into(),
+                        ok: "Discard".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let work = work.clone();
+                        let _ = this.update(cx, |this, cx| this.run("Discarding…", cx, work));
+                    },
+                );
+            }
+        }
     }
 
     fn toggle_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {

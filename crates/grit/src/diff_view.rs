@@ -1,6 +1,7 @@
 //! Pieces shared by the commit details panel and the local changes panel:
 //! the diff of one file, or a preview of it, and a row in a file list.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use crate::prefs;
 use crate::zoom::upx;
 use grit_core::diff::{FileDiff, LineKind};
 use grit_core::inline_svg;
+use grit_core::patch::PartAction;
 use grit_core::preview::{self, Kind, Version, Versions};
 
 const DIFF_ROW_HEIGHT: f32 = 20.;
@@ -65,6 +67,25 @@ struct Side {
     info: SharedString,
 }
 
+/// Which side of the local changes a diff shows, when its hunks and lines
+/// can be staged, unstaged or discarded on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parts {
+    Unstaged,
+    Staged,
+}
+
+pub enum DiffEvent {
+    /// Stage, unstage or discard `lines` (indexes into the lines of `diff`,
+    /// the diff they were picked from). `hunk` says they are a whole hunk.
+    Apply {
+        action: PartAction,
+        diff: FileDiff,
+        lines: BTreeSet<usize>,
+        hunk: bool,
+    },
+}
+
 /// Shows one file's diff, or a preview of it, or a note when there is no text to show.
 pub struct DiffView {
     title: SharedString,
@@ -80,7 +101,15 @@ pub struct DiffView {
     mode: Mode,
     preview: Preview,
     _preview_task: Option<Task<()>>,
+    /// Set when hunks and lines can be picked and staged on their own.
+    parts: Option<Parts>,
+    /// The picked lines: indexes of added and removed lines.
+    picked: BTreeSet<usize>,
+    /// Where a Shift-click range starts.
+    anchor: Option<usize>,
 }
+
+impl EventEmitter<DiffEvent> for DiffView {}
 
 impl DiffView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -96,6 +125,9 @@ impl DiffView {
             mode: Mode::Diff,
             preview: Preview::Loading,
             _preview_task: None,
+            parts: None,
+            picked: BTreeSet::new(),
+            anchor: None,
         }
     }
 
@@ -107,6 +139,12 @@ impl DiffView {
         let Some(FileDiff::Text { lines, .. }) = &self.diff else {
             return;
         };
+        if event.keystroke.key == "escape" && !self.picked.is_empty() {
+            cx.stop_propagation();
+            self.picked.clear();
+            cx.notify();
+            return;
+        }
         let len = lines.len();
         let offset = self.scroll.0.borrow().base_handle.offset().y;
         let top = (f32::from(-offset) / f32::from(upx(DIFF_ROW_HEIGHT)))
@@ -129,7 +167,13 @@ impl DiffView {
         file: Option<PreviewFile>,
         cx: &mut Context<Self>,
     ) {
-        self.title = title.into();
+        let title = title.into();
+        // The same file again, such as after staging part of it: stay where the user was.
+        let same_file = title == self.title;
+        self.title = title;
+        self.parts = None;
+        self.picked.clear();
+        self.anchor = None;
         let binary = matches!(diff, Ok(FileDiff::Binary));
         match diff {
             Ok(diff) => {
@@ -154,8 +198,118 @@ impl DiffView {
         if self.mode == Mode::Preview {
             self.load_preview(cx);
         }
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        if !same_file {
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
         cx.notify();
+    }
+
+    /// Lets the hunks and lines of the diff just [`set`](Self::set) be
+    /// staged, unstaged or discarded on their own.
+    pub fn allow_parts(&mut self, parts: Option<Parts>, cx: &mut Context<Self>) {
+        self.parts = parts;
+        cx.notify();
+    }
+
+    /// A click on a line: picks it alone, adds or removes it with Ctrl or
+    /// Cmd, or picks the changed lines from the last click with Shift. A
+    /// click on a line that did not change drops the picks.
+    fn click_line(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let Some(FileDiff::Text { lines, .. }) = &self.diff else {
+            return;
+        };
+        let changed = |i: usize| {
+            lines
+                .get(i)
+                .is_some_and(|l| matches!(l.kind, LineKind::Added | LineKind::Removed))
+        };
+        if !changed(ix) {
+            self.picked.clear();
+            self.anchor = None;
+        } else if modifiers.shift
+            && let Some(anchor) = self.anchor
+        {
+            self.picked = (anchor.min(ix)..=anchor.max(ix))
+                .filter(|&i| changed(i))
+                .collect();
+        } else if modifiers.control || modifiers.platform {
+            if !self.picked.remove(&ix) {
+                self.picked.insert(ix);
+            }
+            self.anchor = Some(ix);
+        } else {
+            if self.picked.len() == 1 && self.picked.contains(&ix) {
+                self.picked.clear();
+            } else {
+                self.picked = BTreeSet::from([ix]);
+            }
+            self.anchor = Some(ix);
+        }
+        cx.notify();
+    }
+
+    /// Asks for `action` on the picked lines, or on the hunk whose header is
+    /// at `hunk`.
+    fn apply(&mut self, action: PartAction, hunk: Option<usize>, cx: &mut Context<Self>) {
+        let Some(diff @ FileDiff::Text { lines, .. }) = &self.diff else {
+            return;
+        };
+        let picked: BTreeSet<usize> = match hunk {
+            Some(header) => lines
+                .iter()
+                .enumerate()
+                .skip(header + 1)
+                .take_while(|(_, l)| l.kind != LineKind::Hunk)
+                .filter(|(_, l)| matches!(l.kind, LineKind::Added | LineKind::Removed))
+                .map(|(i, _)| i)
+                .collect(),
+            None => self.picked.clone(),
+        };
+        if picked.is_empty() {
+            return;
+        }
+        cx.emit(DiffEvent::Apply {
+            action,
+            diff: diff.clone(),
+            lines: picked,
+            hunk: hunk.is_some(),
+        });
+    }
+
+    /// The buttons for what can be done with a hunk or the picked lines.
+    fn part_buttons(
+        &self,
+        id: impl Into<ElementId>,
+        noun: &str,
+        hunk: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Button> {
+        let id: ElementId = id.into();
+        let actions: &[(PartAction, &str)] = match self.parts {
+            Some(Parts::Unstaged) => &[
+                (PartAction::Stage, "Stage"),
+                (PartAction::Discard, "Discard"),
+            ],
+            Some(Parts::Staged) => &[(PartAction::Unstage, "Unstage")],
+            None => &[],
+        };
+        actions
+            .iter()
+            .map(|&(action, verb)| {
+                let button = Button::new(ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    SharedString::from(verb),
+                ))
+                .label(format!("{verb} {noun}"))
+                .xsmall()
+                .on_click(cx.listener(move |this, _, _, cx| this.apply(action, hunk, cx)));
+                if action == PartAction::Discard {
+                    button.ghost()
+                } else {
+                    button.outline()
+                }
+            })
+            .collect()
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -212,6 +366,20 @@ impl DiffView {
         let Some(FileDiff::Text { lines, .. }) = self.diff.as_ref() else {
             return Vec::new();
         };
+        let headers: Vec<usize> = range
+            .clone()
+            .filter(|&ix| lines.get(ix).is_some_and(|l| l.kind == LineKind::Hunk))
+            .collect();
+        let mut hunk_buttons: Vec<(usize, Vec<Button>)> = headers
+            .into_iter()
+            .map(|ix| (ix, self.part_buttons(("hunk", ix), "hunk", Some(ix), cx)))
+            .collect();
+        hunk_buttons.reverse();
+        let Some(FileDiff::Text { lines, .. }) = self.diff.as_ref() else {
+            return Vec::new();
+        };
+        let parts = self.parts.is_some();
+        let picked = &self.picked;
         let number = |n: Option<u32>| {
             div()
                 .flex_none()
@@ -222,13 +390,22 @@ impl DiffView {
                 .child(n.map(|n| n.to_string()).unwrap_or_default())
         };
         range
-            .filter_map(|ix| lines.get(ix))
-            .map(|line| {
+            .filter_map(|ix| lines.get(ix).map(|line| (ix, line)))
+            .map(|(ix, line)| {
                 let (bg, fg) = match line.kind {
                     LineKind::Hunk => (Some(theme.info.opacity(0.08)), theme.info),
                     LineKind::Added => (Some(theme.success.opacity(0.14)), theme.foreground),
                     LineKind::Removed => (Some(theme.danger.opacity(0.14)), theme.foreground),
                     LineKind::Context => (None, theme.foreground),
+                };
+                let bg = if picked.contains(&ix) {
+                    Some(selection_color(true, &theme))
+                } else {
+                    bg
+                };
+                let buttons = match hunk_buttons.last() {
+                    Some((at, _)) if *at == ix => hunk_buttons.pop().map(|(_, b)| b),
+                    _ => None,
                 };
                 let mark = match line.kind {
                     LineKind::Added => "+",
@@ -236,6 +413,7 @@ impl DiffView {
                     _ => " ",
                 };
                 h_flex()
+                    .id(("diff-line", ix))
                     .w_full()
                     .h(upx(DIFF_ROW_HEIGHT))
                     .when_some(bg, |el, bg| el.bg(bg))
@@ -250,6 +428,15 @@ impl DiffView {
                             .text_color(fg)
                             .child(line.text.replace('\t', "    ")),
                     )
+                    .when_some(buttons, |el, buttons| {
+                        el.child(div().flex_1())
+                            .child(h_flex().flex_none().gap_1().px_2().children(buttons))
+                    })
+                    .when(parts && line.kind != LineKind::Hunk, |el| {
+                        el.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            this.click_line(ix, event.modifiers(), cx)
+                        }))
+                    })
                     .into_any_element()
             })
             .collect()
@@ -448,6 +635,17 @@ impl Render for DiffView {
                     this.set_mode(mode, cx);
                 }))
         });
+        let picked = self.picked.len();
+        let line_buttons = if picked > 0 && self.mode == Mode::Diff {
+            let noun = if picked == 1 {
+                "line".to_string()
+            } else {
+                format!("{picked} lines")
+            };
+            self.part_buttons("lines", &noun, None, cx)
+        } else {
+            Vec::new()
+        };
         let open = self.file.clone().map(|file| {
             Button::new("open-file")
                 .icon(Icon::empty().path("icons/external-link.svg"))
@@ -472,6 +670,7 @@ impl Render for DiffView {
                         .border_color(theme.border)
                         .child(div().min_w_0().truncate().child(self.title.clone()))
                         .child(div().flex_1())
+                        .children(line_buttons)
                         .child(div().text_color(theme.muted_foreground).child(stats))
                         .children(switch)
                         .children(open),
