@@ -4,6 +4,7 @@ pub mod branch;
 pub mod diff;
 pub mod file_history;
 pub mod graph;
+pub mod inline_svg;
 pub mod library;
 pub mod preview;
 pub mod refs;

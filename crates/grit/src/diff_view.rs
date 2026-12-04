@@ -17,6 +17,7 @@ use crate::nav;
 use crate::prefs;
 use crate::zoom::upx;
 use grit_core::diff::{FileDiff, LineKind};
+use grit_core::inline_svg;
 use grit_core::preview::{self, Kind, Version, Versions};
 
 const DIFF_ROW_HEIGHT: f32 = 20.;
@@ -195,7 +196,8 @@ impl DiffView {
             return;
         };
         let kind = self.kind;
-        let task = cx.background_spawn(async move { load_preview(&file, kind) });
+        let dark = cx.theme().is_dark();
+        let task = cx.background_spawn(async move { load_preview(&file, kind, dark) });
         self._preview_task = Some(cx.spawn(async move |this, cx| {
             let preview = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -307,6 +309,9 @@ impl DiffView {
                         let url: &str = uri.as_ref();
                         if url.contains("://") {
                             ImageSource::from(uri.clone())
+                        } else if Path::new(url).is_absolute() {
+                            // An inline drawing, written out by `inline_svg`.
+                            ImageSource::from(PathBuf::from(url))
                         } else {
                             ImageSource::from(preview::work_file(&base, url))
                         }
@@ -495,8 +500,9 @@ fn prefers_preview(kind: Kind, cx: &App) -> bool {
         .unwrap_or(!matches!(kind, Kind::Markdown | Kind::Html))
 }
 
-/// Reads what the preview of `file` shows. Runs off the UI thread.
-fn load_preview(file: &PreviewFile, kind: Kind) -> Preview {
+/// Reads what the preview of `file` shows. Runs off the UI thread. `dark`
+/// picks the colours of an HTML page's drawings.
+fn load_preview(file: &PreviewFile, kind: Kind, dark: bool) -> Preview {
     let repo = file.repo.as_path();
     let Versions { before, after } = &file.versions;
     match kind {
@@ -509,11 +515,20 @@ fn load_preview(file: &PreviewFile, kind: Kind) -> Preview {
                 (None, None) => return Preview::Failed("Nothing to preview.".into()),
             };
             match preview::read(repo, version) {
-                Ok(data) => Preview::Page {
-                    kind,
-                    text: String::from_utf8_lossy(&data).into_owned().into(),
-                    note,
-                },
+                Ok(data) => {
+                    let mut text = String::from_utf8_lossy(&data).into_owned();
+                    // The page view draws pictures only from <img>. A page
+                    // with data URLs keeps the default image handling (see
+                    // `render_preview`), which cannot load these files.
+                    if kind == Kind::Html && !text.contains("data:image") {
+                        text = inline_svg::lift(&text, dark);
+                    }
+                    Preview::Page {
+                        kind,
+                        text: text.into(),
+                        note,
+                    }
+                }
                 Err(err) => Preview::Failed(format!("{err:#}").into()),
             }
         }
