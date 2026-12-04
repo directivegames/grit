@@ -2,14 +2,17 @@
 //! them two tabs: the local changes with a file's diff, and the history with
 //! a commit's details under it.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
@@ -27,6 +30,7 @@ use grit_core::ObjectId;
 use grit_core::branch::ResetMode;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::repo::{self, CommitRow, RefKind};
+use grit_core::search::{self, Query};
 use grit_core::watch::{self, GitWatcher};
 use grit_core::{branch, remote, submodule};
 
@@ -176,6 +180,13 @@ const MAX_COMMITS: usize = 200_000;
 const ROW_HEIGHT: f32 = 26.;
 /// How long a notice that a write worked stays under the header.
 const NOTICE_TIME: Duration = Duration::from_secs(5);
+/// How long typing in the commit search must pause before it searches.
+const SEARCH_DELAY: Duration = Duration::from_millis(150);
+/// The same for a search of the changes, which is slower to run.
+const PICKAXE_DELAY: Duration = Duration::from_millis(400);
+/// The search box's placeholder, for each kind of search.
+const SEARCH_COMMITS: &str = "Search messages, authors and hashes";
+const SEARCH_CHANGES: &str = "Search changes: text added or removed";
 /// The graph column's dragged width in the saved panel sizes.
 const GRAPH_KEY: &str = "graph";
 
@@ -249,6 +260,9 @@ pub struct RepoView {
     _subscriptions: Vec<Subscription>,
     /// The Commits tab shows only the commits that changed one file.
     file_history: Option<FileHistory>,
+    /// The search box above the commit list. Made on first draw, as it needs the window.
+    search_box: Option<Entity<InputState>>,
+    search: Search,
     /// Give the commit list the keys on the next draw.
     want_focus: bool,
     /// The refs the commit list was loaded from, to tell when it is out of date.
@@ -257,6 +271,27 @@ pub struct RepoView {
     /// Wakes the view when git changes the repo outside grit.
     _watcher: Option<GitWatcher>,
     _watch_task: Task<()>,
+}
+
+/// A search of the commit list. While it has a query, the list shows only
+/// the commits that match, without the graph, as Fork does: the matches are
+/// often far apart, so stepping through them one by one in the full list
+/// would mostly scroll.
+#[derive(Default)]
+struct Search {
+    /// Search the text that commits add or remove (`git log -S`), not their
+    /// messages, authors and hashes.
+    changes: bool,
+    /// What the matches are for; `None` shows every commit.
+    query: Option<String>,
+    /// Rows of the commit list that match, in list order.
+    matches: Vec<usize>,
+    running: bool,
+    error: Option<SharedString>,
+    /// Empty the search box on the next draw, which has the window it needs.
+    clear_box: bool,
+    /// Dropping it stops the search, and git with it.
+    _task: Option<Task<()>>,
 }
 
 /// The history of one file, shown in place of the commit list.
@@ -315,6 +350,8 @@ impl RepoView {
             _web_task: web_task,
             _subscriptions: Vec::new(),
             file_history: None,
+            search_box: None,
+            search: Search::default(),
             want_focus: false,
         }
     }
@@ -414,6 +451,11 @@ impl RepoView {
     /// Loads the commit list again from the start, after HEAD moved.
     fn reload_history(&mut self, cx: &mut Context<Self>) {
         self.commits.clear();
+        // The matches are rows of the old list. The search runs again once
+        // the new one is read.
+        self.search.matches.clear();
+        self.search._task = None;
+        self.search.running = self.searching();
         self.selected = None;
         self.pending_jump = None;
         self.loading = true;
@@ -466,6 +508,18 @@ impl RepoView {
                 }));
             self.changes = Some(changes);
         }
+        if self.search_box.is_none() {
+            let search_box = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_COMMITS));
+            self._subscriptions.push(cx.subscribe(
+                &search_box,
+                |this, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.start_search(cx);
+                    }
+                },
+            ));
+            self.search_box = Some(search_box);
+        }
         if self.refs.is_none() {
             let refs = cx.new(|cx| RefsPanel::new(self.path.clone(), window, cx));
             self._subscriptions.push(cx.subscribe_in(
@@ -484,9 +538,14 @@ impl RepoView {
         self.page = Page::Commits;
         self.page_settled = true;
         if let Some(ix) = self.commits.iter().position(|row| row.id == id) {
+            // A commit the search did not find: show it among all the others.
+            if self.searching() && self.shown_position(ix).is_none() {
+                self.end_search(cx);
+                self.search.clear_box = true;
+            }
             self.pending_jump = None;
             self.select(ix, cx);
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
+            self.reveal(ix, ScrollStrategy::Center);
             return;
         }
         self.selected = None;
@@ -1452,15 +1511,13 @@ impl RepoView {
                                 // A ref clicked while loading: its commit came.
                                 this.pending_jump = None;
                                 this.select(start + ix, cx);
-                                this.scroll
-                                    .scroll_to_item(start + ix, ScrollStrategy::Center);
+                                this.reveal(start + ix, ScrollStrategy::Center);
                             } else if this.selected.is_none()
                                 && this.pending_jump.is_none()
                                 && let Some(head) = head
                             {
                                 this.select_row(start + head, cx);
-                                this.scroll
-                                    .scroll_to_item(start + head, ScrollStrategy::Center);
+                                this.reveal(start + head, ScrollStrategy::Center);
                             }
                         }
                         Err(err) => this.error = Some(err.into()),
@@ -1479,6 +1536,10 @@ impl RepoView {
                     && !this.commits.is_empty()
                 {
                     this.select_row(0, cx);
+                }
+                // Search the whole list, not the part read when the search began.
+                if this.searching() {
+                    this.start_search(cx);
                 }
                 cx.notify();
             });
@@ -1499,7 +1560,7 @@ impl RepoView {
             return;
         };
         self.selected = Some(ix);
-        self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.reveal(ix, ScrollStrategy::Nearest);
         self.panel.update(cx, |panel, cx| panel.show(id, cx));
         cx.notify();
     }
@@ -1711,7 +1772,202 @@ impl RepoView {
         cx.notify();
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Whether Ctrl+F should search the commits: the Commits tab shows every
+    /// commit, and the keys are in its list or in the commit under it.
+    pub fn finds_commits(&self, window: &Window, cx: &App) -> bool {
+        self.page == Page::Commits
+            && self.file_history.is_none()
+            && (self.own_frame(Part::Commits).contains_focused(window, cx)
+                || self.panel.read(cx).frame.contains_focused(window, cx))
+    }
+
+    /// Puts the keys in the commit search box, with its text picked so
+    /// typing replaces it.
+    pub fn focus_commit_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(search_box) = &self.search_box {
+            search_box.update(cx, |search_box, cx| {
+                search_box.focus(window, cx);
+                search_box.select_all(window, cx);
+            });
+        }
+    }
+
+    /// The commit list shows only what the search found.
+    fn searching(&self) -> bool {
+        self.search.query.is_some()
+    }
+
+    /// The commit row shown at `pos` in the list on screen.
+    fn row_at(&self, pos: usize) -> Option<usize> {
+        match self.search.query {
+            Some(_) => self.search.matches.get(pos).copied(),
+            None => (pos < self.commits.len()).then_some(pos),
+        }
+    }
+
+    /// Where commit row `ix` is in the list on screen, if it is shown.
+    fn shown_position(&self, ix: usize) -> Option<usize> {
+        match self.search.query {
+            Some(_) => self.search.matches.binary_search(&ix).ok(),
+            None => Some(ix),
+        }
+    }
+
+    /// Scrolls commit row `ix` into view, if the list shows it.
+    fn reveal(&self, ix: usize, strategy: ScrollStrategy) {
+        if let Some(pos) = self.shown_position(ix) {
+            self.scroll.scroll_to_item(pos, strategy);
+        }
+    }
+
+    /// Searches the commits for the text in the search box, a moment after
+    /// the typing stops. Typing again stops the search running now, and git
+    /// with it. Results come in as the search goes.
+    fn start_search(&mut self, cx: &mut Context<Self>) {
+        let Some(search_box) = &self.search_box else {
+            return;
+        };
+        let text = search_box.read(cx).value().trim().to_string();
+        let Some(query) = Query::new(&text) else {
+            self.end_search(cx);
+            return;
+        };
+        let changes = self.search.changes;
+        self.search.query = Some(text.clone());
+        self.search.running = true;
+        self.search.error = None;
+        let delay = if changes { PICKAXE_DELAY } else { SEARCH_DELAY };
+        let path = self.path.clone();
+        self.search._task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let Ok(ids) = this.update(cx, |this, _| {
+                this.commits.iter().map(|row| row.id).collect::<Vec<_>>()
+            }) else {
+                return;
+            };
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<Vec<usize>, String>>();
+            std::thread::spawn(move || {
+                let rows: HashMap<ObjectId, usize> = ids
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, id)| (id, ix))
+                    .collect();
+                // Matches not in the list, past its end, are left out.
+                let mut send = |found: Vec<ObjectId>| {
+                    let found: Vec<usize> = found
+                        .iter()
+                        .filter_map(|id| rows.get(id).copied())
+                        .collect();
+                    if found.is_empty() {
+                        !tx.is_closed()
+                    } else {
+                        tx.unbounded_send(Ok(found)).is_ok()
+                    }
+                };
+                let result = if changes {
+                    search::pickaxe(&path, &text, &mut send)
+                } else {
+                    search::search(&path, &query, MAX_COMMITS, &mut send)
+                };
+                if let Err(err) = result {
+                    let _ = tx.unbounded_send(Err(format!("{err:#}")));
+                }
+            });
+            // The last results stay on screen until the first new ones come.
+            let mut fresh = true;
+            while let Some(message) = rx.next().await {
+                let alive = this.update(cx, |this, cx| {
+                    let matches = &mut this.search.matches;
+                    if std::mem::take(&mut fresh) {
+                        matches.clear();
+                    }
+                    match message {
+                        Ok(rows) => {
+                            let ordered = matches.last().is_none_or(|last| rows[0] > *last);
+                            matches.extend(rows);
+                            if !ordered {
+                                matches.sort_unstable();
+                                matches.dedup();
+                            }
+                        }
+                        Err(err) => this.search.error = Some(err.into()),
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                if fresh {
+                    this.search.matches.clear();
+                }
+                this.search.running = false;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Back to every commit, with the selected one in view.
+    fn end_search(&mut self, cx: &mut Context<Self>) {
+        let was_searching = self.search.query.take().is_some();
+        self.search.matches.clear();
+        self.search.running = false;
+        self.search.error = None;
+        self.search._task = None;
+        if was_searching && let Some(ix) = self.selected {
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
+    /// Empties the search box and shows every commit again.
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search_box) = &self.search_box {
+            search_box.update(cx, |search_box, cx| search_box.set_value("", window, cx));
+        }
+        self.end_search(cx);
+    }
+
+    /// Down or Enter in the search box: the keys go to the list, on the
+    /// selected commit if the list shows it, else on the first row.
+    fn enter_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        match self
+            .selected
+            .filter(|&ix| self.shown_position(ix).is_some())
+        {
+            Some(ix) => self.reveal(ix, ScrollStrategy::Nearest),
+            None => {
+                if let Some(first) = self.row_at(0) {
+                    self.select(first, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Switches the search between the commits' messages and their changes.
+    fn toggle_search_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.changes = !self.search.changes;
+        let placeholder = if self.search.changes {
+            SEARCH_CHANGES
+        } else {
+            SEARCH_COMMITS
+        };
+        if let Some(search_box) = &self.search_box {
+            search_box.update(cx, |search_box, cx| {
+                search_box.set_placeholder(placeholder, window, cx);
+                search_box.focus(window, cx);
+            });
+        }
+        // The other kind's results would read as this one's until new ones come.
+        self.search.matches.clear();
+        self.start_search(cx);
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(history) = &self.file_history {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
@@ -1726,13 +1982,34 @@ impl RepoView {
             }
             return;
         }
-        let len = self.commits.len();
+        let key = event.keystroke.key.as_str();
+        if key == "escape" && self.searching() {
+            cx.stop_propagation();
+            self.clear_search(window, cx);
+            return;
+        }
+        let len = self.shown_rows();
+        let at = self.selected.and_then(|ix| self.shown_position(ix));
+        // Up on the top row goes back to the search box, as in the refs.
+        if key == "up" && (at == Some(0) || (at.is_none() && self.searching())) {
+            cx.stop_propagation();
+            self.focus_commit_search(window, cx);
+            return;
+        }
         let page = nav::page(&self.scroll, len);
-        let Some(next) = nav::step(&event.keystroke.key, self.selected, len, page) else {
+        let Some(next) = nav::step(key, at, len, page).and_then(|pos| self.row_at(pos)) else {
             return;
         };
         cx.stop_propagation();
         self.select(next, cx);
+    }
+
+    /// How many rows the commit list shows.
+    fn shown_rows(&self) -> usize {
+        match self.search.query {
+            Some(_) => self.search.matches.len(),
+            None => self.commits.len(),
+        }
     }
 
     /// A live value for a skin's texts, by name: see `grit_core::skin::VALUES`.
@@ -1915,16 +2192,19 @@ impl RepoView {
                     cx.notify();
                 }),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .h_full()
-                    .w(graph)
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .child(handle),
-            )
+            // Search results have no graph: they are not one line of history.
+            .when(!self.searching(), |el| {
+                el.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .h_full()
+                        .w(graph)
+                        .border_r_1()
+                        .border_color(theme.border)
+                        .child(handle),
+                )
+            })
             .child(div().flex_1().child("Description"))
             .child(div().flex_none().w(upx(110.)).child("Author"))
             .child(div().flex_none().w(upx(72.)).child("Commit"))
@@ -1939,6 +2219,7 @@ impl RepoView {
     ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let selection = selection_color(self.focus.is_focused(window), &theme);
+        let searching = self.searching();
         // Fit the graph to the rows on screen; the header follows next frame.
         let lanes = range
             .clone()
@@ -1946,7 +2227,7 @@ impl RepoView {
             .map(|row| row.graph.width)
             .max()
             .unwrap_or(1);
-        if lanes != self.view_lanes {
+        if !searching && lanes != self.view_lanes {
             self.view_lanes = lanes;
             cx.notify();
         }
@@ -1956,6 +2237,7 @@ impl RepoView {
         let detached = branch.is_none();
         let head: SharedString = branch.unwrap_or_else(|| "HEAD".into()).into();
         range
+            .filter_map(|pos| self.row_at(pos))
             .filter_map(|ix| self.commits.get(ix).map(|row| (ix, row)))
             .map(|(ix, row)| {
                 let selected = self.selected == Some(ix);
@@ -2049,7 +2331,9 @@ impl RepoView {
                             .item(info.item("Copy message", CommitAction::CopyMessage))
                         }
                     })
-                    .child(graph_cell(&row.graph, graph, ring_fill))
+                    .when(!searching, |el| {
+                        el.child(graph_cell(&row.graph, graph, ring_fill))
+                    })
                     .child(
                         h_flex()
                             .flex_1()
@@ -2122,6 +2406,94 @@ impl RepoView {
 }
 
 impl RepoView {
+    /// The search box over the commit list, the switch to search the
+    /// changes, and what the search found.
+    fn render_search_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let search_box = self.search_box.as_ref()?;
+        let theme = cx.theme().clone();
+        let n = self.search.matches.len();
+        let status = if let Some(err) = self.search.error.clone() {
+            Some(
+                div()
+                    .min_w_0()
+                    .max_w(upx(320.))
+                    .truncate()
+                    .text_color(theme.danger)
+                    .child(err),
+            )
+        } else if self.search.running {
+            Some(
+                h_flex()
+                    .gap_1()
+                    .child(Spinner::new().small())
+                    .child(match n {
+                        0 => "Searching…".to_string(),
+                        _ => format!("{n} found, searching…"),
+                    }),
+            )
+        } else if self.searching() {
+            Some(div().child(match n {
+                0 => "No commits found".to_string(),
+                1 => "1 commit found".to_string(),
+                _ => format!("{n} commits found"),
+            }))
+        } else {
+            None
+        };
+        let input = div()
+            .flex_1()
+            .min_w_0()
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                cx.stop_propagation();
+                this.enter_results(window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                cx.stop_propagation();
+                this.enter_results(window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                cx.stop_propagation();
+                this.clear_search(window, cx);
+                window.focus(&this.focus, cx);
+            }))
+            .child(
+                Input::new(search_box).small().cleanable(true).prefix(
+                    Icon::empty()
+                        .path("icons/search.svg")
+                        .small()
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .border_b_1()
+                .border_color(theme.border)
+                .child(input)
+                .children(status.map(|s| s.flex_none()))
+                .child(
+                    Button::new("search-changes")
+                        .label("Changes")
+                        .icon(Icon::empty().path("icons/file-diff.svg"))
+                        .ghost()
+                        .small()
+                        .selected(self.search.changes)
+                        .tooltip(
+                            "Search the text that commits add or remove (git log -S), \
+                             not their messages",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_search_changes(window, cx)
+                        })),
+                ),
+        )
+    }
+
     /// A file's history in place of the commit list: a banner that says
     /// whose history it is, then one row per commit, without the graph.
     fn render_file_history(&self, cx: &mut Context<Self>) -> Div {
@@ -2378,6 +2750,11 @@ impl Render for RepoView {
             self.want_focus = false;
             window.focus(&self.focus, cx);
         }
+        if std::mem::take(&mut self.search.clear_box)
+            && let Some(search_box) = &self.search_box
+        {
+            search_box.update(cx, |search_box, cx| search_box.set_value("", window, cx));
+        }
         let body = if let Some(err) = self.error.clone() {
             div()
                 .p_4()
@@ -2387,7 +2764,7 @@ impl Render for RepoView {
         } else {
             uniform_list(
                 "commits",
-                self.commits.len(),
+                self.shown_rows(),
                 cx.processor(|this, range, window, cx| this.render_rows(range, window, cx)),
             )
             .track_scroll(&self.scroll)
@@ -2395,16 +2772,25 @@ impl Render for RepoView {
             .into_any_element()
         };
         let columns_focused = self.own_frame(Part::Commits).contains_focused(window, cx);
-        let list = v_flex()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .map(|el| match self.file_history.is_some() {
-                true => el.child(self.render_file_history(cx)),
-                false => el
-                    .child(self.render_columns(columns_focused, cx))
-                    .child(div().flex_1().min_h_0().child(body)),
-            });
+        // The search box is outside the list's key handler, so the list's
+        // keys (Home, End, the arrows) stay with the text box.
+        let search_bar = match self.file_history {
+            Some(_) => None,
+            None => self.render_search_bar(cx),
+        };
+        let list = v_flex().size_full().children(search_bar).child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::on_key_down))
+                .map(|el| match self.file_history.is_some() {
+                    true => el.child(self.render_file_history(cx)),
+                    false => el
+                        .child(self.render_columns(columns_focused, cx))
+                        .child(div().flex_1().min_h_0().child(body)),
+                }),
+        );
         let page = match self.page {
             Page::Commits => v_resizable("repo-split")
                 .on_resize(prefs::remember(&[("history", 0)]))

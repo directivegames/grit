@@ -165,7 +165,7 @@ pub fn commit_message(path: &Path, id: gix::ObjectId) -> Result<String> {
 /// The walk's start points, and the ref labels for each commit.
 type Labels = HashMap<gix::ObjectId, Vec<RefLabel>>;
 
-fn ref_labels(repo: &gix::Repository) -> Result<(Vec<gix::ObjectId>, Labels)> {
+pub(crate) fn ref_labels(repo: &gix::Repository) -> Result<(Vec<gix::ObjectId>, Labels)> {
     let mut tips = Vec::new();
     let mut labels = Labels::new();
     let head_branch = repo.head_name()?.map(|n| n.as_bstr().to_string());

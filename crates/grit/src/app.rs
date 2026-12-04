@@ -773,7 +773,13 @@ impl GritApp {
                 cx.stop_propagation();
                 match view {
                     Some(view) if !self.sidebar_focus.contains_focused(window, cx) => {
-                        view.update(cx, |view, cx| view.focus_refs_filter(window, cx));
+                        view.update(cx, |view, cx| {
+                            if view.finds_commits(window, cx) {
+                                view.focus_commit_search(window, cx);
+                            } else {
+                                view.focus_refs_filter(window, cx);
+                            }
+                        });
                     }
                     _ => self.focus_repo_filter(window, cx),
                 }

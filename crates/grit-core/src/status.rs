@@ -493,30 +493,12 @@ pub fn git_with_env(
     stdin: Option<&[u8]>,
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .envs(env.iter().copied())
-        // Read-only commands must not take index.lock and block the user's own git.
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        // Never wait for a password on a terminal there isn't; a credential
-        // helper (Git Credential Manager, the macOS keychain) still asks in its own window.
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW); // no console flashing up from a GUI app
-    }
+    let mut command = command(repo, args);
+    command.envs(env.iter().copied()).stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     let mut child = command
         .spawn()
         .context("cannot run git; is it installed and on PATH?")?;
@@ -535,6 +517,31 @@ pub fn git_with_env(
         bail!("git {} failed: {}", args.first().unwrap_or(&""), msg.trim());
     }
     Ok(out.stdout)
+}
+
+/// `git -C <repo> <args>` with grit's environment, its output piped, for a
+/// caller that reads the output as it comes or stops git part way.
+pub(crate) fn command(repo: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        // Read-only commands must not take index.lock and block the user's own git.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        // Never wait for a password on a terminal there isn't; a credential
+        // helper (Git Credential Manager, the macOS keychain) still asks in its own window.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW); // no console flashing up from a GUI app
+    }
+    command
 }
 
 #[cfg(test)]

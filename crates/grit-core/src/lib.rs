@@ -12,6 +12,7 @@ pub mod refs;
 pub mod remote;
 pub mod repo;
 pub mod scan;
+pub mod search;
 pub mod settings;
 pub mod skin;
 pub mod status;
