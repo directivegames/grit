@@ -3,6 +3,15 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.0 (2026-12-04)
+
+- Hunks and lines: stage, unstage or discard one hunk with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff.
+- Commit actions: right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
+- Stashes: the archive button in the header stashes your local changes, with a message and, if you like, untracked files. Right-click a stash to apply, pop or drop it, or make a branch from it. Click a stash to see its changes.
+- Conflicts: when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue, Skip and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved.
+- Search: the box over the commits finds them by message, author, email or hash. Turn on Changes to find the commits that add or remove a piece of text. Ctrl+F searches the commits when the commit list has the keys.
+- Local changes update by themselves when you save, add or delete a file in another app. Files git ignores, such as a build's output, don't cause a refresh.
+
 ## 0.6.10 (2026-12-04)
 
 - Worktrees fold under their repo again, as before 0.6.9.
