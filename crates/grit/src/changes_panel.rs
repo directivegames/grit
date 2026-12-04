@@ -18,8 +18,8 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use grit_core::patch::{self, PartAction};
 use grit_core::conflict::{self, OpKind, Operation};
+use grit_core::patch::{self, PartAction};
 use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
