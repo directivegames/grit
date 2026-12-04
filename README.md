@@ -27,7 +27,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 
 - **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
 - **Commit actions:** right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
-- **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Your hooks and signing run as they do in a terminal.
+- **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Your hooks and signing run as they do in a terminal. The list updates by itself within a second when you save, add or delete a file in another app; files git ignores, such as a build's output, don't cause a refresh.
 - **Hunks and lines:** stage, unstage or discard one hunk of a file with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff. Esc drops the picks.
 - **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.

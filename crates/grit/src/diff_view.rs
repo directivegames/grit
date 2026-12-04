@@ -29,7 +29,7 @@ const THUMBNAIL_SIZE: u32 = 512;
 
 /// A file the pane can preview: the repo it is in, its path, and where its
 /// two versions are.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewFile {
     pub repo: PathBuf,
     pub path: String,
@@ -168,6 +168,10 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         let title = title.into();
+        if file.is_some() && file == self.file && title == self.title {
+            self.update(diff, cx);
+            return;
+        }
         // The same file again, such as after staging part of it: stay where the user was.
         let same_file = title == self.title;
         self.title = title;
@@ -244,6 +248,30 @@ impl DiffView {
                 self.picked = BTreeSet::from([ix]);
             }
             self.anchor = Some(ix);
+        }
+        cx.notify();
+    }
+
+    /// The same file read again, as when it changed on disk: keep the scroll
+    /// and the Diff / Preview choice, and redraw only when something changed.
+    fn update(&mut self, diff: Result<FileDiff, String>, cx: &mut Context<Self>) {
+        let (diff, error) = match diff {
+            Ok(diff) => (Some(diff), None),
+            Err(err) => (None, Some(SharedString::from(err))),
+        };
+        // A binary file's diff says nothing about its content.
+        let binary = matches!(diff, Some(FileDiff::Binary));
+        if diff == self.diff && error == self.error && !binary {
+            return;
+        }
+        self.diff = diff;
+        self.error = error;
+        // The picked lines were rows of the old diff.
+        self.picked.clear();
+        self.anchor = None;
+        if self.mode == Mode::Preview {
+            // The old preview stays until the new one is ready.
+            self.load_preview(cx);
         }
         cx.notify();
     }

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -31,7 +31,7 @@ use grit_core::branch::ResetMode;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::repo::{self, CommitRow, RefKind};
 use grit_core::search::{self, Query};
-use grit_core::watch::{self, GitWatcher};
+use grit_core::watch::{self, GitWatcher, WorkWatcher};
 use grit_core::{branch, remote, stash, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
@@ -273,6 +273,9 @@ pub struct RepoView {
     /// Wakes the view when git changes the repo outside grit.
     _watcher: Option<GitWatcher>,
     _watch_task: Task<()>,
+    /// Reads the local changes again when a file in the work folder changes,
+    /// while this repo is on show.
+    work_watch: Option<(Option<WorkWatcher>, Task<()>)>,
 }
 
 /// A search of the commit list. While it has a query, the list shows only
@@ -321,6 +324,7 @@ impl RepoView {
             _signature_task: Self::read_signature(path.clone(), cx),
             _watcher: watcher,
             _watch_task: watch_task,
+            work_watch: None,
             _load: Self::load(path.clone(), cx),
             focus: cx.focus_handle(),
             frames: std::array::from_fn(|_| cx.focus_handle()),
@@ -426,6 +430,53 @@ impl RepoView {
             }
         });
         (watcher, task)
+    }
+
+    /// Starts or stops watching the work folder. A burst of changes, as a
+    /// checkout or a build makes, reads the status once, a moment after it
+    /// ends, or every two seconds while it goes on.
+    pub fn watch_work_folder(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.work_watch.is_some() {
+            return;
+        }
+        if !on {
+            self.work_watch = None;
+            return;
+        }
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let watcher = watch::watch_work(&self.path, move || {
+            let _ = tx.unbounded_send(());
+        })
+        .ok();
+        let task = cx.spawn(async move |this, cx| {
+            const QUIET: Duration = Duration::from_millis(400);
+            const LONGEST: Duration = Duration::from_secs(2);
+            while rx.next().await.is_some() {
+                let start = Instant::now();
+                loop {
+                    cx.background_executor().timer(QUIET).await;
+                    let mut more = false;
+                    while rx.try_recv().is_ok() {
+                        more = true;
+                    }
+                    if !more || start.elapsed() >= LONGEST {
+                        break;
+                    }
+                }
+                let refreshed = this.update(cx, |this, cx| {
+                    // A write running now reads the status when it ends.
+                    if !this.busy
+                        && let Some(changes) = &this.changes
+                    {
+                        changes.update(cx, |c, cx| c.refresh(cx));
+                    }
+                });
+                if refreshed.is_err() {
+                    return;
+                }
+            }
+        });
+        self.work_watch = Some((watcher, task));
     }
 
     /// Makes this the view of submodule `name` (its path in `parent`): the
