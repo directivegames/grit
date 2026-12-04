@@ -1091,8 +1091,8 @@ impl GritApp {
         }
     }
 
-    /// The tree folds a row with children on every click. For a work folder row
-    /// with submodules, the first click should only select it: undo the fold then.
+    /// The tree folds a row with children on every click. For a repo row with
+    /// worktrees, the first click should only select it: undo the fold then.
     /// A click on the row that is already selected, or the arrow keys, folds.
     ///
     /// The tree emits the fold before it reports the new selection, so
@@ -1156,13 +1156,12 @@ impl GritApp {
                     ..
                 } => {
                     if let Some(item) = self.group_item(name, path, members, nodes) {
-                        groups.push((name.to_lowercase(), vec![item]));
+                        groups.push((name.to_lowercase(), item));
                     }
                 }
                 Entry::Repo { path } => {
-                    let items = self.repo_items(path, false, nodes);
-                    if !items.is_empty() {
-                        repos.push((folder_name(path).to_lowercase(), items));
+                    if let Some(item) = self.repo_item(path, false, nodes) {
+                        repos.push((folder_name(path).to_lowercase(), item));
                     }
                 }
             }
@@ -1172,7 +1171,7 @@ impl GritApp {
         groups
             .into_iter()
             .chain(repos)
-            .flat_map(|(_, items)| items)
+            .map(|(_, item)| item)
             .collect()
     }
 
@@ -1182,17 +1181,15 @@ impl GritApp {
         self.library
             .pinned
             .iter()
-            .flat_map(|path| {
+            .filter_map(|path| {
                 if self.library.contains_repo(path) {
-                    return self.repo_items(path, false, nodes);
+                    return self.repo_item(path, false, nodes);
                 }
                 let members = self.library.repos_in(path);
                 if members.is_empty() {
-                    return Vec::new();
+                    return None;
                 }
                 self.group_item(&folder_name(path), path, &members, nodes)
-                    .into_iter()
-                    .collect()
             })
             .collect()
     }
@@ -1417,7 +1414,7 @@ impl GritApp {
             children.extend(
                 repos
                     .iter()
-                    .flat_map(|repo| app.repo_items(repo, keep_all, nodes)),
+                    .filter_map(|repo| app.repo_item(repo, keep_all, nodes)),
             );
             if children.is_empty() && !app.query.is_empty() {
                 return None;
@@ -1441,37 +1438,32 @@ impl GritApp {
         )
     }
 
-    /// A repo row, with its submodules under it, then a row for each of its
-    /// linked worktrees beside it, not folded under it; each worktree has
-    /// its own submodules under it. With a filter, a row shows when its name
-    /// or a name under it matches, and a repo whose name matches keeps its
-    /// worktrees.
-    fn repo_items(
+    /// A repo row. Its submodules sit under it, then its linked worktrees;
+    /// each worktree has its own submodules under it. With a filter, a row
+    /// shows when its name or a name under it matches.
+    fn repo_item(
         &self,
         path: &Path,
         keep_all: bool,
         nodes: &mut HashMap<SharedString, Node>,
-    ) -> Vec<TreeItem> {
+    ) -> Option<TreeItem> {
         let id = work_folder_id(path);
         let list = self.worktrees.get(path);
         let keep_all = keep_all || self.matches(&folder_name(path));
         let main = list.and_then(|l| l.iter().find(|w| w.is_main));
-        let mut items = Vec::new();
-        let modules = self.submodule_items(path, None, keep_all, nodes);
-        if keep_all || !modules.is_empty() {
-            nodes.insert(
-                id.clone(),
-                Node::WorkFolder {
-                    path: path.to_path_buf(),
-                    branch: main.and_then(|w| w.branch.clone()),
-                    kind: FolderKind::Main,
-                    missing: !path.is_dir(),
-                    parent: None,
-                },
-            );
-            items.push(self.folder_item(id, folder_name(path), modules));
-        }
-        items.extend(
+        nodes.insert(
+            id.clone(),
+            Node::WorkFolder {
+                path: path.to_path_buf(),
+                branch: main.and_then(|w| w.branch.clone()),
+                kind: FolderKind::Main,
+                missing: !path.is_dir(),
+                parent: None,
+            },
+        );
+        // The repo's own submodules first, then its other worktrees.
+        let mut children = self.submodule_items(path, None, keep_all, nodes);
+        children.extend(
             list.into_iter()
                 .flatten()
                 .filter(|w| !w.is_main)
@@ -1481,9 +1473,9 @@ impl GritApp {
                     if !keep && modules.is_empty() {
                         return None;
                     }
-                    let wt_id = work_folder_id(&w.path);
+                    let child_id = work_folder_id(&w.path);
                     nodes.insert(
-                        wt_id.clone(),
+                        child_id.clone(),
                         Node::WorkFolder {
                             path: w.path.clone(),
                             branch: w.branch.clone(),
@@ -1492,10 +1484,13 @@ impl GritApp {
                             parent: None,
                         },
                     );
-                    Some(self.folder_item(wt_id, w.name.clone(), modules))
+                    Some(self.folder_item(child_id, w.name.clone(), modules))
                 }),
         );
-        items
+        if !keep_all && children.is_empty() {
+            return None;
+        }
+        Some(self.folder_item(id, folder_name(path), children))
     }
 
     /// A row with `children` under it, unfolded unless the user folded it.
