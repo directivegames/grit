@@ -27,6 +27,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 
 - **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
 - **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Your hooks and signing run as they do in a terminal.
+- **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.

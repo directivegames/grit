@@ -12,10 +12,11 @@ use std::path::PathBuf;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use grit_core::conflict::{self, OpKind, Operation};
 use grit_core::preview;
 use grit_core::status::{self, FileState, Status, StatusEntry};
 
@@ -32,6 +33,21 @@ pub enum ChangesEvent {
     FileSelected,
     /// Show the commits that changed this file.
     ShowHistory(String),
+    /// Resolve conflicted files.
+    Resolve(Resolve, Vec<String>),
+}
+
+/// A way to resolve conflicted files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolve {
+    /// Take my side whole.
+    Mine,
+    /// Take the other side whole.
+    Theirs,
+    /// Open the configured merge tool, or the file in its app.
+    MergeTool,
+    /// Stage the file as it is now.
+    Mark,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +71,13 @@ pub struct ChangesPanel {
     pub frame: FocusHandle,
     repo: PathBuf,
     status: Option<Status>,
+    /// The merge, rebase, cherry-pick or revert git stopped in, if any.
+    operation: Option<Operation>,
+    /// The merge tool `git mergetool` runs, read while files are conflicted.
+    merge_tool: Option<String>,
+    /// The merge message put in the commit box, to clear it again once the
+    /// merge is done.
+    prefilled: Option<String>,
     error: Option<SharedString>,
     /// The file whose diff shows, by side and path, so it survives a refresh.
     selected: Option<(Side, String)>,
@@ -92,6 +115,9 @@ impl ChangesPanel {
         let mut this = Self {
             repo,
             status: None,
+            operation: None,
+            merge_tool: None,
+            prefilled: None,
             error: None,
             selected: None,
             marked: BTreeSet::new(),
@@ -144,6 +170,55 @@ impl ChangesPanel {
         self.status.as_ref()
     }
 
+    /// The merge, rebase, cherry-pick or revert in progress.
+    pub fn operation(&self) -> Option<&Operation> {
+        self.operation.as_ref()
+    }
+
+    /// The merge tool `git mergetool` would open, if one is set.
+    pub fn merge_tool(&self) -> Option<&str> {
+        self.merge_tool.as_deref()
+    }
+
+    /// The conflicted files, in list order.
+    pub fn conflicted(&self) -> Vec<String> {
+        self.list(Side::Unstaged)
+            .iter()
+            .filter(|e| e.state == FileState::Conflicted)
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// Whether the selected file is conflicted.
+    pub fn selection_conflicted(&self) -> bool {
+        matches!(&self.selected, Some((Side::Unstaged, path))
+            if self.entry(Side::Unstaged, path).is_some_and(|e| e.state == FileState::Conflicted))
+    }
+
+    /// The conflicted files among the picked ones.
+    pub fn marked_conflicted(&self) -> Vec<String> {
+        if self.marked_side != Side::Unstaged {
+            return Vec::new();
+        }
+        self.conflicted()
+            .into_iter()
+            .filter(|p| self.marked.contains(p))
+            .collect()
+    }
+
+    /// What the commit box says now.
+    pub fn commit_message(&self, cx: &App) -> String {
+        self.message.read(cx).value().to_string()
+    }
+
+    /// `message` went into a merge commit: the box clears once the merge is
+    /// done, if it still says that.
+    pub fn message_used(&mut self, message: String) {
+        if !message.trim().is_empty() {
+            self.prefilled = Some(message);
+        }
+    }
+
     /// Number of changed files, each counted once even when both staged and unstaged.
     /// The file lists' focus: what has the keys when the tab shows.
     pub fn list_focus(&self) -> FocusHandle {
@@ -166,14 +241,28 @@ impl ChangesPanel {
     /// Runs `git status` off the UI thread and redraws.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let repo = self.repo.clone();
-        let task =
-            cx.background_spawn(async move { status::status(&repo).map_err(|e| format!("{e:#}")) });
+        let task = cx.background_spawn(async move {
+            let mut status = status::status(&repo).map_err(|e| format!("{e:#}"))?;
+            let operation = conflict::operation_in_progress(&repo).ok().flatten();
+            // Conflicted files lead the list.
+            status
+                .unstaged
+                .sort_by_key(|e| e.state != FileState::Conflicted);
+            let conflicts = status
+                .unstaged
+                .iter()
+                .any(|e| e.state == FileState::Conflicted);
+            let tool = conflicts.then(|| conflict::merge_tool(&repo)).flatten();
+            Ok::<_, String>((status, operation, tool))
+        });
         self._status_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(status) => {
+                    Ok((status, operation, tool)) => {
                         this.status = Some(status);
+                        this.operation = operation;
+                        this.merge_tool = tool;
                         this.error = None;
                         this.keep_selection(cx);
                     }
@@ -403,6 +492,14 @@ impl ChangesPanel {
         if entries.is_empty() || self.busy.is_some() {
             return;
         }
+        if entries.iter().any(|e| e.state == FileState::Conflicted) {
+            self.action_error = Some(
+                "A conflicted file cannot be discarded: use mine or theirs, or abort the merge."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
         let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
         let untracked = entries
             .iter()
@@ -547,6 +644,14 @@ impl ChangesPanel {
                 let menu_entry = entry.clone();
                 let menu_repo = self.repo.clone();
                 let panel = cx.entity().downgrade();
+                let conflicted = entry.state == FileState::Conflicted;
+                let button_label = if conflicted {
+                    "Mark as resolved"
+                } else {
+                    button_label
+                };
+                let sides = resolve_labels(self.operation.as_ref());
+                let has_tool = self.merge_tool.is_some();
                 file_row(
                     id,
                     entry.state.letter(),
@@ -585,6 +690,11 @@ impl ChangesPanel {
                         (panel.clone(), panel.clone(), panel.clone());
                     let (move_path, discard_path, history_path) =
                         (path.clone(), path.clone(), path.clone());
+                    let menu = if conflicted {
+                        conflict_items(menu, &panel, &path, &sides, has_tool).separator()
+                    } else {
+                        menu
+                    };
                     let menu = menu
                         .item(PopupMenuItem::new(button_label).on_click(move |_, _, cx| {
                             let _ = move_panel
@@ -618,6 +728,17 @@ impl ChangesPanel {
                     )
                 })
                 .child(div().flex_1())
+                .when(conflicted && !hovered, |row| {
+                    row.child(
+                        div()
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .bg(theme.danger.opacity(0.15))
+                            .text_color(theme.danger)
+                            .child("Conflict"),
+                    )
+                })
                 .when(hovered, |row| {
                     row.child(
                         Button::new(("row-action", ix))
@@ -740,10 +861,21 @@ impl ChangesPanel {
     fn render_commit_box(&mut self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let staged = self.list(Side::Staged).len();
-        let can_commit = self.busy.is_none() && (staged > 0 || self.amend);
+        let merging = self
+            .operation
+            .as_ref()
+            .is_some_and(|op| op.kind == OpKind::Merge);
+        // Git refuses to commit while files are conflicted.
+        let conflicted = self
+            .list(Side::Unstaged)
+            .iter()
+            .any(|e| e.state == FileState::Conflicted);
+        let can_commit =
+            self.busy.is_none() && !conflicted && (staged > 0 || self.amend || merging);
         let label = match (&self.busy, self.amend) {
             (Some(busy), _) => busy.to_string(),
             (None, true) => "Amend last commit".into(),
+            (None, false) if merging => "Commit merge".into(),
             (None, false) => format!("Commit {staged} file{}", if staged == 1 { "" } else { "s" }),
         };
         v_flex()
@@ -857,6 +989,33 @@ impl ChangesPanel {
         cx.emit(ChangesEvent::FileSelected);
     }
 
+    /// While a merge is stopped, the commit box starts with git's merge
+    /// message so it can be edited; once the merge is done it is cleared,
+    /// unless the user changed it.
+    fn prefill_merge_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let merge_message = self
+            .operation
+            .as_ref()
+            .filter(|op| op.kind == OpKind::Merge)
+            .and_then(|op| op.message.clone());
+        match (merge_message, self.prefilled.is_some()) {
+            (Some(message), false) => {
+                if self.message.read(cx).value().trim().is_empty() {
+                    self.message
+                        .update(cx, |m, cx| m.set_value(message.clone(), window, cx));
+                }
+                self.prefilled = Some(message);
+            }
+            (None, true) => {
+                let prefilled = self.prefilled.take();
+                if prefilled.as_deref() == Some(&*self.message.read(cx).value()) {
+                    self.message.update(cx, |m, cx| m.set_value("", window, cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         if keys.key == "enter" && (keys.modifiers.control || keys.modifiers.platform) {
@@ -868,6 +1027,7 @@ impl ChangesPanel {
 
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prefill_merge_message(window, cx);
         let focused = self.frame.contains_focused(window, cx);
         let theme = cx.theme().clone();
         if let Some(err) = self.error.clone() {
@@ -901,4 +1061,49 @@ impl Render for ChangesPanel {
             .child(self.render_commit_box(cx))
             .into_any_element()
     }
+}
+
+/// The labels of Use mine and Use theirs, naming each side when an
+/// operation is in progress, such as `Use mine (feature)`.
+pub fn resolve_labels(operation: Option<&Operation>) -> (SharedString, SharedString) {
+    match operation.map(Operation::side_names) {
+        Some((mine, theirs)) => (
+            format!("Use mine ({mine})").into(),
+            format!("Use theirs ({theirs})").into(),
+        ),
+        None => ("Use mine".into(), "Use theirs".into()),
+    }
+}
+
+/// The right-click items of a conflicted file, before Mark as resolved.
+/// They act on the picked conflicted files when `path` is one of them.
+fn conflict_items(
+    menu: PopupMenu,
+    panel: &WeakEntity<ChangesPanel>,
+    path: &str,
+    (mine, theirs): &(SharedString, SharedString),
+    has_tool: bool,
+) -> PopupMenu {
+    let item = |label: SharedString, how: Resolve| {
+        let (panel, path) = (panel.clone(), path.to_string());
+        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                let picked = this.marked_conflicted();
+                let paths = if how != Resolve::MergeTool && picked.contains(&path) {
+                    picked
+                } else {
+                    vec![path.clone()]
+                };
+                cx.emit(ChangesEvent::Resolve(how, paths));
+            });
+        })
+    };
+    let tool = if has_tool {
+        "Open in merge tool"
+    } else {
+        "Open to resolve"
+    };
+    menu.item(item(mine.clone(), Resolve::Mine))
+        .item(item(theirs.clone(), Resolve::Theirs))
+        .item(item(tool.into(), Resolve::MergeTool))
 }
