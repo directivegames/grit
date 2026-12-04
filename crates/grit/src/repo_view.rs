@@ -27,7 +27,7 @@ use grit_core::ObjectId;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::repo::{self, CommitRow, RefKind};
 use grit_core::watch::{self, GitWatcher};
-use grit_core::{branch, remote, submodule};
+use grit_core::{branch, remote, stash, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::commit_panel::{CommitPanel, CommitPanelEvent};
@@ -921,7 +921,118 @@ impl RepoView {
                     },
                 );
             }
+            RefsEvent::NewStash => self.open_stash_dialog(window, cx),
+            RefsEvent::ApplyStash { index, target, pop } => {
+                let (index, target, pop) = (*index, *target, *pop);
+                let done = if pop { "Popped" } else { "Applied" };
+                let done = format!("{done} stash@{{{index}}}");
+                self.run_git(None, done.into(), cx, move |path| {
+                    if pop {
+                        stash::stash_pop(path, index, target)
+                    } else {
+                        stash::stash_apply(path, index, target)
+                    }
+                });
+            }
+            RefsEvent::DropStash {
+                index,
+                target,
+                message,
+            } => {
+                let (index, target) = (*index, *target);
+                confirm(
+                    Question {
+                        title: format!("Drop stash@{{{index}}}?").into(),
+                        body: format!(
+                            "Deletes the stash \"{message}\" and the changes in it. This cannot be undone in grit."
+                        )
+                        .into(),
+                        ok: "Drop".into(),
+                        danger: true,
+                    },
+                    window,
+                    cx,
+                    move |_, cx| {
+                        let done = format!("Dropped stash@{{{index}}}");
+                        let _ = view.update(cx, |this, cx| {
+                            this.run_git(None, done.into(), cx, move |path| {
+                                stash::stash_drop(path, index, target)
+                            })
+                        });
+                    },
+                );
+            }
+            RefsEvent::StashBranch { index, target } => {
+                let (index, target) = (*index, *target);
+                let form = Form {
+                    title: format!("New branch from stash@{{{index}}}").into(),
+                    note: Some(
+                        "Starts at the commit the stash was made on, checks the branch out and applies the stash there, then drops it."
+                            .into(),
+                    ),
+                    fields: vec![("Branch name, such as feature/login".into(), String::new())],
+                    check: None,
+                    ok: "Create branch".into(),
+                };
+                open_form(form, window, cx, move |values, _, cx| {
+                    let name = values.into_iter().next().unwrap_or_default();
+                    if name.is_empty() {
+                        return false;
+                    }
+                    let done = format!("Created branch {name} from stash@{{{index}}}");
+                    let _ = view.update(cx, |this, cx| {
+                        this.run_git(None, done.into(), cx, move |path| {
+                            stash::stash_branch(path, &name, index, target)
+                        })
+                    });
+                    true
+                });
+            }
         }
+    }
+
+    /// Whether there are local changes to stash, and whether all of them are
+    /// untracked files. Unknown until the first `git status` comes back.
+    fn stashable(&self, cx: &App) -> (bool, bool) {
+        let Some(status) = self.changes.as_ref().and_then(|c| c.read(cx).status()) else {
+            return (false, false);
+        };
+        let untracked =
+            |e: &grit_core::status::StatusEntry| e.state == grit_core::status::FileState::Untracked;
+        let any = !status.staged.is_empty() || !status.unstaged.is_empty();
+        let only_untracked =
+            any && status.staged.is_empty() && status.unstaged.iter().all(untracked);
+        (any, only_untracked)
+    }
+
+    /// Asks for a stash message and whether to take untracked files, then
+    /// stashes the local changes.
+    fn open_stash_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (any, only_untracked) = self.stashable(cx);
+        if !any {
+            self.notice = Some(("There are no local changes to stash".into(), true));
+            cx.notify();
+            return;
+        }
+        let view = cx.entity().downgrade();
+        let form = Form {
+            title: "Stash changes".into(),
+            note: Some(
+                "Puts the local changes away and leaves the work folder as the last commit.".into(),
+            ),
+            fields: vec![("Message (optional)".into(), String::new())],
+            check: Some(("Include untracked files".into(), only_untracked)),
+            ok: "Stash".into(),
+        };
+        open_form(form, window, cx, move |values, untracked, cx| {
+            let message = values.into_iter().next().unwrap_or_default();
+            let _ = view.update(cx, |this, cx| {
+                this.run_git(None, "Stashed the local changes".into(), cx, move |path| {
+                    stash::stash_push(path, &message, untracked)
+                })
+            });
+            true
+        });
     }
 
     /// Asks for a tag name and an optional message, then tags commit row `ix`.
@@ -1148,6 +1259,20 @@ impl RepoView {
                 ahead,
                 RemoteOp::Push,
             ))
+            .child(
+                Button::new("stash")
+                    .icon(Icon::empty().path("icons/archive.svg"))
+                    .ghost()
+                    .tooltip(if self.stashable(cx).0 {
+                        "Stash the local changes"
+                    } else {
+                        "Stash: there are no local changes"
+                    })
+                    .disabled(busy || !self.stashable(cx).0)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_stash_dialog(window, cx)),
+                    ),
+            )
             .child(
                 Button::new("open-folder")
                     .icon(Icon::empty().path("icons/folder-open.svg"))

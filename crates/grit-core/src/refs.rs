@@ -218,7 +218,7 @@ fn parse_track(track: &str) -> (u32, u32) {
 }
 
 /// `git stash list`, newest first. A repo with no stash has none.
-fn stashes(path: &Path) -> Vec<Stash> {
+pub(crate) fn stashes(path: &Path) -> Vec<Stash> {
     let Ok(out) = git(path, &["stash", "list", "--format=%H%x00%gs"], None) else {
         return Vec::new();
     };

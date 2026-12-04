@@ -30,6 +30,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
+- **Stashes:** the archive button in the header stashes your local changes, with a message and, if you like, untracked files. Right-click a stash to apply, pop, drop it or make a branch from it. Click a stash to see its changes.
 - **Remotes:** Fetch, Pull, Rebase and Push in the header. grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it.
 - **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. The package button above the repo list hides or shows submodules.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
@@ -62,7 +63,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Enter | Stage or unstage the picked files |
-| Delete | Discard the picked files, or remove the picked repo, branch, tag or remote (asks first) |
+| Delete | Discard the picked files, or remove the picked repo, branch, tag, remote or stash (asks first) |
 | Ctrl+Enter | Commit |
 | F5 | Read the repo again |
 | Ctrl+Shift+H | Hide or show submodules |
@@ -85,7 +86,7 @@ Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/
 
 ## Not there yet
 
-Side-by-side diffs, staging single hunks or lines, applying stashes, and signed builds.
+Side-by-side diffs, staging single hunks or lines, and signed builds.
 
 The theme colours are copied from each theme's VS Code theme file; thanks to their authors.
 

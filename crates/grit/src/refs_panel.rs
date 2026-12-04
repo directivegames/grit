@@ -1,7 +1,7 @@
 //! The refs tree beside the commit list, as in Fork: a filter, then
 //! branches, remotes, tags, stashes and submodules. Names with `/` fold into
 //! folders. Clicking a ref shows its commit. Double-clicking a branch checks
-//! it out; right-clicking a branch or tag offers what can be done with it.
+//! it out; right-clicking a branch, tag or stash offers what can be done with it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -69,6 +69,25 @@ pub enum RefsEvent {
         url: String,
     },
     RemoveRemote(String),
+    /// Stash the local changes.
+    NewStash,
+    /// Apply stash `stash@{index}`, whose commit is `target`, and drop it
+    /// after when `pop` is set.
+    ApplyStash {
+        index: usize,
+        target: ObjectId,
+        pop: bool,
+    },
+    DropStash {
+        index: usize,
+        target: ObjectId,
+        message: String,
+    },
+    /// Make a branch from a stash, with its changes applied.
+    StashBranch {
+        index: usize,
+        target: ObjectId,
+    },
 }
 
 #[derive(Clone)]
@@ -99,6 +118,9 @@ enum Node {
     },
     Stash {
         target: ObjectId,
+        /// Its place in the list: `stash@{index}`.
+        index: usize,
+        message: String,
     },
     Submodule {
         /// Its path in the work folder, as in `.gitmodules`.
@@ -112,7 +134,7 @@ impl Node {
             Node::Branch { target, .. }
             | Node::RemoteBranch { target, .. }
             | Node::Tag { target, .. }
-            | Node::Stash { target } => Some(*target),
+            | Node::Stash { target, .. } => Some(*target),
             _ => None,
         }
     }
@@ -383,7 +405,14 @@ impl RefsPanel {
             .filter(|s| matches(&s.message))
             .map(|s| {
                 let id: SharedString = format!("s:{}", s.index).into();
-                nodes.insert(id.clone(), Node::Stash { target: s.target });
+                nodes.insert(
+                    id.clone(),
+                    Node::Stash {
+                        target: s.target,
+                        index: s.index,
+                        message: s.message.clone(),
+                    },
+                );
                 TreeItem::new(id, format!("stash@{{{}}}  {}", s.index, s.message))
             })
             .collect();
@@ -737,6 +766,47 @@ impl Render for RefsPanel {
                             with(name, RefsEvent::RemoveRemote),
                         ))
                     }
+                    Node::Section if id.as_ref() == STASHES => menu.item(item(
+                        "Stash changes…".into(),
+                        Rc::new(|| RefsEvent::NewStash),
+                    )),
+                    Node::Stash {
+                        target,
+                        index,
+                        message,
+                    } => {
+                        let (target, index, message) = (*target, *index, message.clone());
+                        let name = format!("stash@{{{index}}}");
+                        menu.item(item(
+                            format!("Apply {name}"),
+                            Rc::new(move || RefsEvent::ApplyStash {
+                                index,
+                                target,
+                                pop: false,
+                            }),
+                        ))
+                        .item(item(
+                            format!("Pop {name}"),
+                            Rc::new(move || RefsEvent::ApplyStash {
+                                index,
+                                target,
+                                pop: true,
+                            }),
+                        ))
+                        .item(item(
+                            format!("New branch from {name}…"),
+                            Rc::new(move || RefsEvent::StashBranch { index, target }),
+                        ))
+                        .separator()
+                        .item(item(
+                            format!("Drop {name}…"),
+                            Rc::new(move || RefsEvent::DropStash {
+                                index,
+                                target,
+                                message: message.clone(),
+                            }),
+                        ))
+                    }
                     Node::Section if id.as_ref() == SUBMODULES => menu
                         .item(item(
                             "Add submodule…".into(),
@@ -912,6 +982,15 @@ fn delete_event(node: &Node) -> Option<RefsEvent> {
             on_remote: false,
         },
         Node::Submodule { path } => RefsEvent::RemoveSubmodule(path.clone()),
+        Node::Stash {
+            target,
+            index,
+            message,
+        } => RefsEvent::DropStash {
+            index: *index,
+            target: *target,
+            message: message.clone(),
+        },
         _ => return None,
     })
 }
