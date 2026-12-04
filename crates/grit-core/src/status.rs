@@ -102,21 +102,59 @@ pub fn status(repo: &Path) -> Result<Status> {
     Ok(parse_status(&out))
 }
 
-/// Whether the work folder at `repo` has anything to commit: staged or
-/// unstaged changes, conflicts or untracked files. The repo list marks such
-/// repos. Cheaper than [`status`]: untracked folders are not listed file by file.
-pub fn has_changes(repo: &Path) -> Result<bool> {
-    let out = git(
-        repo,
-        &["status", "--porcelain", "-z", "--untracked-files=normal"],
-        None,
-    )?;
-    Ok(!out.is_empty())
+/// What the repo list shows after a work folder's name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mark {
+    /// Anything to commit: staged or unstaged changes, conflicts or
+    /// untracked files.
+    pub changes: bool,
+    /// Commits to push and to pull on the checked-out branch.
+    pub ahead: u32,
+    pub behind: u32,
 }
 
-/// Every repo in `repos` that has local changes, checked a few at a time.
-/// Repos that cannot be read are left out.
-pub fn repos_with_changes(repos: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+/// The repo list's mark for the work folder at `repo`. Cheaper than
+/// [`status`]: untracked folders are not listed file by file.
+pub fn mark(repo: &Path) -> Result<Mark> {
+    let out = git(
+        repo,
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=normal",
+        ],
+        None,
+    )?;
+    Ok(parse_mark(&out))
+}
+
+/// Parses the `git status --porcelain=v2 -z --branch` that [`mark`] runs.
+fn parse_mark(out: &[u8]) -> Mark {
+    let mut mark = Mark::default();
+    for record in out.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+        let Some(header) = record.strip_prefix(b"# ") else {
+            mark.changes = true;
+            continue;
+        };
+        let Some(ab) = header.strip_prefix(b"branch.ab ") else {
+            continue;
+        };
+        for n in String::from_utf8_lossy(ab).split(' ') {
+            if let Some(a) = n.strip_prefix('+') {
+                mark.ahead = a.parse().unwrap_or(0);
+            } else if let Some(b) = n.strip_prefix('-') {
+                mark.behind = b.parse().unwrap_or(0);
+            }
+        }
+    }
+    mark
+}
+
+/// The mark of every repo in `repos`, read a few at a time. Repos that
+/// cannot be read are left out.
+pub fn marks(repos: &[std::path::PathBuf]) -> Vec<(std::path::PathBuf, Mark)> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
@@ -126,8 +164,8 @@ pub fn repos_with_changes(repos: &[std::path::PathBuf]) -> Vec<std::path::PathBu
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(repo) = repos.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if has_changes(repo).unwrap_or(false) {
-                        found.lock().unwrap().push(repo.clone());
+                    if let Ok(mark) = mark(repo) {
+                        found.lock().unwrap().push((repo.clone(), mark));
                     }
                 }
             });
@@ -435,11 +473,22 @@ fn with_paths(repo: &Path, args: &[&str], paths: &[String]) -> Result<()> {
 /// Runs `git -C <repo> <args>`, feeding `stdin` when given. Fails with git's
 /// error text when git exits with an error.
 pub fn git(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
+    git_with_env(repo, args, stdin, &[])
+}
+
+/// Like [`git`], with extra environment variables.
+pub fn git_with_env(
+    repo: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    env: &[(&str, &str)],
+) -> Result<Vec<u8>> {
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(repo)
         .args(args)
+        .envs(env.iter().copied())
         // Read-only commands must not take index.lock and block the user's own git.
         .env("GIT_OPTIONAL_LOCKS", "0")
         // Never wait for a password on a terminal there isn't; a credential
@@ -683,24 +732,25 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
     }
 
     #[test]
-    fn has_changes_sees_new_edited_and_staged_files() {
+    fn mark_sees_new_edited_and_staged_files() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path();
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
         git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
         git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
-        assert!(!has_changes(repo).unwrap());
+        let changes = |repo: &Path| mark(repo).unwrap().changes;
+        assert!(!changes(repo));
         fs::write(
             repo.join("a.txt"),
             "a
 ",
         )
         .unwrap();
-        assert!(has_changes(repo).unwrap());
+        assert!(changes(repo));
         stage_all(repo).unwrap();
-        assert!(has_changes(repo).unwrap());
+        assert!(changes(repo));
         commit(repo, "first", false).unwrap();
-        assert!(!has_changes(repo).unwrap());
+        assert!(!changes(repo));
         fs::write(
             repo.join("a.txt"),
             "b
@@ -708,8 +758,25 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         )
         .unwrap();
         let other = tmp.path().join("missing");
-        let found = repos_with_changes(&[repo.to_path_buf(), other]);
-        assert_eq!(found, [repo.to_path_buf()]);
+        let found = marks(&[repo.to_path_buf(), other]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, repo);
+        assert!(found[0].1.changes);
+    }
+
+    #[test]
+    fn mark_counts_commits_to_push_and_pull() {
+        let out = b"# branch.oid abc\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -3\0";
+        assert_eq!(
+            parse_mark(out),
+            Mark {
+                changes: false,
+                ahead: 2,
+                behind: 3
+            }
+        );
+        let out = b"# branch.head main\0? new.txt\0";
+        assert!(parse_mark(out).changes);
     }
 
     #[test]

@@ -79,6 +79,9 @@ enum Node {
         target: ObjectId,
         head: bool,
         name: String,
+        /// Commits to push to and pull from its upstream.
+        ahead: u32,
+        behind: u32,
     },
     Remote {
         name: String,
@@ -277,6 +280,8 @@ impl RefsPanel {
                     target: b.target,
                     head: b.is_head,
                     name: b.name.clone(),
+                    ahead: b.ahead,
+                    behind: b.behind,
                 };
                 (b.name.clone(), node)
             })
@@ -631,6 +636,12 @@ impl Render for RefsPanel {
                 // The checked-out branch is in the accent colour, as in the
                 // header's branch badge and the HEAD label in the history.
                 let is_head = matches!(node, Some(Node::Branch { head: true, .. }));
+                let sync = match node {
+                    Some(Node::Branch { ahead, behind, .. }) => {
+                        crate::app::sync_counts(*ahead, *behind, theme)
+                    }
+                    _ => None,
+                };
                 let indent = upx(6. + 14. * entry.depth() as f32);
                 // Double-click checks out a branch, or opens a submodule. The
                 // tree selects on the same click, which shows a branch's
@@ -669,7 +680,8 @@ impl Render for RefsPanel {
                                     .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
                                     .when(is_head, |el| el.text_color(theme.blue))
                                     .child(item.label.clone()),
-                            ),
+                            )
+                            .children(sync),
                     )
             })
             .context_menu(move |_ix, entry, menu, _window, _cx| {

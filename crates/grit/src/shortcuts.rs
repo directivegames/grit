@@ -27,8 +27,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Ctrl+F", "Filter the repo list or the refs"),
             (
-                "Tab, Shift+Tab",
-                "Next or previous panel: repos, refs, changes or commits",
+                "Ctrl+Left, Ctrl+Right",
+                "Panel to the left or right: repos, refs, changes or commits",
             ),
             ("Ctrl+Tab", "Back to the repo open before"),
             (

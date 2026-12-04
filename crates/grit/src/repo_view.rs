@@ -297,10 +297,15 @@ impl RepoView {
         self.parent = Some((parent, parent_name.into()));
     }
 
-    /// Whether the work folder has local changes, once its status is read.
-    pub fn has_changes(&self, cx: &App) -> Option<bool> {
+    /// The work folder's mark in the repo list: local changes and commits
+    /// to push and pull, once its status is read.
+    pub fn mark(&self, cx: &App) -> Option<grit_core::status::Mark> {
         let changes = self.changes.as_ref()?.read(cx);
-        changes.status().map(|status| !status.is_clean())
+        changes.status().map(|status| grit_core::status::Mark {
+            changes: !status.is_clean(),
+            ahead: status.ahead,
+            behind: status.behind,
+        })
     }
 
     /// Loads the commit list again from the start, after HEAD moved.

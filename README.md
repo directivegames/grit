@@ -21,7 +21,7 @@ The builds are not signed yet, so the first start shows a warning. On Windows, c
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
+A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of the row means its branch has 2 commits to pull and 1 to push. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
 
 ## What you can do
 
@@ -30,7 +30,7 @@ A `*` after a name means the repo has local changes. The refresh button above th
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
 - **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out.
-- **Remotes:** Fetch, Pull, Rebase and Push in the header. Right-click **Remotes** to add one, or a remote to edit or remove it.
+- **Remotes:** Fetch, Pull, Rebase and Push in the header. grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it.
 - **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. The package button above the repo list hides or shows submodules.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 - **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
@@ -57,7 +57,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+Shift+F, L, R, P | Fetch, Pull, Rebase, Push (Push asks first) |
 | Ctrl+P | Go to a repo: type part of its name, Enter opens the first match |
 | Ctrl+F | Filter the repo list, or the refs when a repo has the focus |
-| Tab, Shift+Tab | Next or previous panel: the repo list, the refs, then Local changes or Commits |
+| Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes or Commits. In a text box they move by word |
 | Ctrl+Tab | Back to the repo you had open before |
 | Ctrl+1, Ctrl+2 | Repositories or Pinned tab when the repo list has the focus; Local changes or Commits tab otherwise |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
@@ -73,7 +73,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+` | Show or hide the terminal |
 | Ctrl+/ | The list of shortcuts |
 
-In the terminal, Tab, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to the shell.
+In the terminal, Ctrl+Left, Ctrl+Right, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to the shell.
 
 ## Updates
 

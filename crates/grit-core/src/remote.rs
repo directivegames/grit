@@ -3,14 +3,62 @@
 //! `pull.rebase` setting apply.
 
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, bail};
 
-use crate::status::git;
+use crate::status::{git, git_with_env};
 
 /// `git fetch --all`: every remote's branches and tags.
 pub fn fetch(repo: &Path) -> Result<()> {
     git(repo, &["fetch", "--all"], None).map(drop)
+}
+
+/// The fetch grit runs by itself on a timer: like [`fetch`], but it never
+/// asks for a password, since nobody asked for it. A remote that needs one
+/// fails quietly until the user fetches it themselves.
+pub fn fetch_in_background(repo: &Path) -> Result<()> {
+    git_with_env(
+        repo,
+        &["-c", "credential.interactive=false", "fetch", "--all"],
+        None,
+        &[
+            // Git Credential Manager: no sign-in window.
+            ("GCM_INTERACTIVE", "never"),
+            // OpenSSH: no passphrase window.
+            ("SSH_ASKPASS_REQUIRE", "never"),
+        ],
+    )
+    .map(drop)
+}
+
+/// Whether the repo at `repo` should be fetched in the background now: it
+/// has a remote, and neither its last fetch (from anywhere, as git records
+/// it in `FETCH_HEAD`) nor grit's last try is within `every`.
+pub fn fetch_is_due(repo: &Path, last_try: Option<SystemTime>, every: Duration) -> bool {
+    let Ok(git_repo) = gix::open(repo) else {
+        return false;
+    };
+    if git_repo.remote_names().is_empty() {
+        return false;
+    }
+    let fetched = std::fs::metadata(git_repo.git_dir().join("FETCH_HEAD"))
+        .and_then(|m| m.modified())
+        .ok();
+    due(fetched, last_try, SystemTime::now(), every)
+}
+
+/// Whether `every` has passed since the later of `fetched` and `tried`.
+fn due(
+    fetched: Option<SystemTime>,
+    tried: Option<SystemTime>,
+    now: SystemTime,
+    every: Duration,
+) -> bool {
+    match fetched.into_iter().chain(tried).max() {
+        Some(last) => now.duration_since(last).is_ok_and(|age| age >= every),
+        None => true,
+    }
 }
 
 /// `git pull` into the checked-out branch, as the user's git config says
@@ -225,6 +273,40 @@ mod tests {
         remove_remote(&a, "upstream").unwrap();
         assert_eq!(url_of(&a, "upstream"), None);
         assert!(Path::new(other).is_dir(), "the server repo is not touched");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_fetch_is_due_once_the_last_fetch_or_try_is_old_enough() {
+        let now = SystemTime::now();
+        let ago = |mins: u64| Some(now - Duration::from_secs(mins * 60));
+        let every = Duration::from_secs(5 * 60);
+        assert!(due(None, None, now, every), "never fetched");
+        assert!(due(ago(6), None, now, every));
+        assert!(!due(ago(4), None, now, every));
+        assert!(!due(ago(60), ago(1), now, every), "a failed try waits too");
+        assert!(due(ago(60), ago(5), now, every));
+    }
+
+    #[test]
+    fn background_fetch_skips_repos_without_a_remote_and_counts_from_fetch_head() {
+        let root = temp("due");
+        let lone = root.join("lone");
+        let a = root.join("a");
+        sh(&root, &["init", "-q", lone.to_str().unwrap()]);
+        fs::write(lone.join("f.txt"), "1\n").unwrap();
+        sh(&lone, &["add", "."]);
+        sh(&lone, &["commit", "-qm", "one"]);
+        sh(
+            &root,
+            &["clone", "-q", lone.to_str().unwrap(), a.to_str().unwrap()],
+        );
+        let every = Duration::from_secs(60);
+        assert!(!fetch_is_due(&lone, None, every), "nothing to fetch from");
+        assert!(fetch_is_due(&a, None, every), "never fetched");
+        fetch_in_background(&a).unwrap();
+        assert!(!fetch_is_due(&a, None, every), "just fetched");
+        assert!(fetch_is_due(&a, None, Duration::ZERO));
         let _ = fs::remove_dir_all(&root);
     }
 

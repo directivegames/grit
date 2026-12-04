@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,7 +16,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, Theme, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,8 +30,8 @@ use crate::confirm::{Question, confirm};
 use crate::diff_view::tree_selection;
 use crate::prefs;
 use crate::skin::{self, Part};
-use grit_core::status;
 use grit_core::submodule::{self, Submodule};
+use grit_core::{remote, status};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
 use crate::theme_picker::{Pick, ThemePicker, ThemePickerEvent, apply_pick};
@@ -109,7 +109,17 @@ pub struct GritApp {
     focus: FocusHandle,
     /// Work folders with local changes, marked with `*` in the list.
     changed: Rc<HashSet<PathBuf>>,
+    /// Commits to push and to pull on each work folder's checked-out
+    /// branch, shown after its name. Folders with neither are left out.
+    counts: Rc<HashMap<PathBuf, (u32, u32)>>,
     _check_changes: Option<Task<()>>,
+    /// When grit last tried to fetch each repo in the background, so a
+    /// fetch that fails waits as long as one that works.
+    fetch_tries: HashMap<PathBuf, SystemTime>,
+    /// The background fetch: a timer that wakes every minute, and the
+    /// fetches it started, while they run.
+    _fetch_timer: Option<Task<()>>,
+    fetching: Option<Task<()>>,
     /// A submodule being initialized, to open once it is checked out.
     open_after_load: Option<PathBuf>,
     /// The work folder open when grit last closed, to open again once the
@@ -118,7 +128,7 @@ pub struct GritApp {
     /// The list under the theme button, and whether it is open.
     theme_picker: Entity<ThemePicker>,
     theme_open: bool,
-    /// The repo list is hidden. Ctrl+P and Tab show it again, and Space
+    /// The repo list is hidden. Ctrl+P and Ctrl+Left show it again, and Space
     /// while `SPACE_HIDES_REPO_LIST` is on.
     hide_sidebar: bool,
     /// What had the keys before Space showed the repo list, to have them
@@ -132,21 +142,41 @@ pub struct GritApp {
 
 actions!(grit, [NextPanel, PreviousPanel]);
 
-/// Tab and Shift+Tab move between the panels. They are key bindings, not
-/// key listeners, because GPUI Kit binds Tab to its own focus order and
-/// bindings run before listeners. The shell keeps Tab for completion, and
-/// a multi-line text box for indenting.
+/// Ctrl+Left and Ctrl+Right (⌘ on macOS) move between the panels. They
+/// are key bindings rather than key listeners, so that a text box's own
+/// binding, which moves by word, comes first while it has the keys. The
+/// shell keeps them too.
+///
+/// Ctrl+Up and Ctrl+Down move in the repo list and the refs tree as Up and
+/// Down do, so Ctrl can stay held after moving to one. The other lists
+/// read the arrow keys whatever modifiers are held.
 pub fn bind_keys(cx: &mut App) {
+    use gpui_kit::base::actions::{SelectDown, SelectUp};
+    // GPUI's key bindings do not take `secondary-`.
+    let [left, right, up, down] = if cfg!(target_os = "macos") {
+        ["cmd-left", "cmd-right", "cmd-up", "cmd-down"]
+    } else {
+        ["ctrl-left", "ctrl-right", "ctrl-up", "ctrl-down"]
+    };
+    let context = Some("GritApp && !Terminal");
     cx.bind_keys([
-        KeyBinding::new("tab", NextPanel, Some("GritApp && !Terminal")),
-        KeyBinding::new("shift-tab", PreviousPanel, Some("GritApp && !Terminal")),
+        KeyBinding::new(right, NextPanel, context),
+        KeyBinding::new(left, PreviousPanel, context),
+        KeyBinding::new(up, SelectUp, Some("Tree")),
+        KeyBinding::new(down, SelectDown, Some("Tree")),
     ]);
 }
 
-/// Whether Space hides and shows the repo list. Off for now: Tab moves
-/// between the panels instead. With it off, the list always shows, even if
+/// Whether Space hides and shows the repo list. Off for now: Ctrl+Left and
+/// Ctrl+Right move between the panels instead. With it off, the list always shows, even if
 /// it was hidden when grit last closed.
 const SPACE_HIDES_REPO_LIST: bool = false;
+
+/// How often grit looks for repos to fetch in the background, and how
+/// long pinned repos and the rest go between fetches.
+const FETCH_LOOK: Duration = Duration::from_secs(60);
+const FETCH_PINNED: Duration = Duration::from_secs(5 * 60);
+const FETCH_OTHERS: Duration = Duration::from_secs(30 * 60);
 
 /// How long the repo list takes to slide in or out.
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(220);
@@ -274,7 +304,11 @@ impl GritApp {
             rescanning: false,
             focus: cx.focus_handle(),
             changed: Rc::default(),
+            counts: Rc::default(),
             _check_changes: None,
+            fetch_tries: HashMap::new(),
+            _fetch_timer: None,
+            fetching: None,
             open_after_load: None,
             restore: settings.last_open.clone(),
             theme_picker,
@@ -286,6 +320,7 @@ impl GritApp {
         this.rebuild_tree(cx);
         let repos = all_repos(&this.library);
         this.load_worktrees(repos, cx);
+        this.start_fetch_timer(cx);
         // Paths on the command line are added as if they were dropped.
         let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if !args.is_empty() {
@@ -408,8 +443,8 @@ impl GritApp {
         .detach();
     }
 
-    /// Finds the work folders with local changes, off the UI thread, to mark
-    /// them in the list.
+    /// Reads every work folder's local changes and commits to push and
+    /// pull, off the UI thread, to mark them in the list.
     fn check_changes(&mut self, cx: &mut Context<Self>) {
         let mut folders = all_repos(&self.library);
         folders.extend(
@@ -427,31 +462,115 @@ impl GritApp {
                 .filter(|m| m.initialized)
                 .map(|m| m.path.clone()),
         );
-        let task = cx.background_spawn(async move { status::repos_with_changes(&folders) });
+        let task = cx.background_spawn(async move { status::marks(&folders) });
         self._check_changes = Some(cx.spawn(async move |this, cx| {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.changed = Rc::new(found.into_iter().collect());
+                this.changed = Rc::new(
+                    found
+                        .iter()
+                        .filter(|(_, mark)| mark.changes)
+                        .map(|(path, _)| path.clone())
+                        .collect(),
+                );
+                this.counts = Rc::new(
+                    found
+                        .into_iter()
+                        .filter(|(_, mark)| mark.ahead > 0 || mark.behind > 0)
+                        .map(|(path, mark)| (path, (mark.ahead, mark.behind)))
+                        .collect(),
+                );
                 cx.notify();
             });
         }));
     }
 
-    /// Keeps the open repo's mark in step with its local changes, which it
-    /// reads again after every stage, commit or discard.
+    /// Keeps the open repo's mark in step with its status, which it reads
+    /// again after every stage, commit, discard, pull or push.
     fn on_view_changed(&mut self, path: &Path, view: &Entity<RepoView>, cx: &mut Context<Self>) {
-        let Some(dirty) = view.read(cx).has_changes(cx) else {
+        let Some(mark) = view.read(cx).mark(cx) else {
             return;
         };
-        if dirty != self.changed.contains(path) {
+        if mark.changes != self.changed.contains(path) {
             let changed = Rc::make_mut(&mut self.changed);
-            if dirty {
+            if mark.changes {
                 changed.insert(path.to_path_buf());
             } else {
                 changed.remove(path);
             }
             cx.notify();
         }
+        let counts = (mark.ahead, mark.behind);
+        if self.counts.get(path).copied().unwrap_or_default() != counts {
+            let all = Rc::make_mut(&mut self.counts);
+            if counts == (0, 0) {
+                all.remove(path);
+            } else {
+                all.insert(path.to_path_buf(), counts);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Wakes every minute to fetch the repos whose time has come: pinned
+    /// ones every 5 minutes, the rest every 30. The first look is right
+    /// away, so repos not fetched for a while catch up at start.
+    fn start_fetch_timer(&mut self, cx: &mut Context<Self>) {
+        self._fetch_timer = Some(cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, |this, cx| this.fetch_due(cx)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(FETCH_LOOK).await;
+            }
+        }));
+    }
+
+    /// Fetches, a few at a time and off the UI thread, every repo that is
+    /// due. Does nothing while the last round still runs. Errors stay
+    /// quiet: a remote that needs a password waits for the user's own fetch.
+    fn fetch_due(&mut self, cx: &mut Context<Self>) {
+        if self.fetching.is_some() {
+            return;
+        }
+        // A linked worktree shares its repo's remotes, so the repo is
+        // fetched for it, and pinning the worktree counts for the repo.
+        // Submodules are fetched with their repo when it needs them.
+        let repos: Vec<(PathBuf, Duration, Option<SystemTime>)> = all_repos(&self.library)
+            .into_iter()
+            .map(|repo| {
+                let pinned = self.library.is_under_pin(&repo)
+                    || self
+                        .worktrees
+                        .get(&repo)
+                        .is_some_and(|ws| ws.iter().any(|w| self.library.is_under_pin(&w.path)));
+                let every = if pinned { FETCH_PINNED } else { FETCH_OTHERS };
+                let tried = self.fetch_tries.get(&repo).copied();
+                (repo, every, tried)
+            })
+            .collect();
+        let task = cx.background_spawn(async move {
+            let due: Vec<PathBuf> = repos
+                .into_iter()
+                .filter(|(repo, every, tried)| remote::fetch_is_due(repo, *tried, *every))
+                .map(|(repo, ..)| repo)
+                .collect();
+            fetch_all(&due);
+            due
+        });
+        self.fetching = Some(cx.spawn(async move |this, cx| {
+            let fetched = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.fetching = None;
+                let now = SystemTime::now();
+                for repo in &fetched {
+                    this.fetch_tries.insert(repo.clone(), now);
+                }
+                if !fetched.is_empty() {
+                    this.check_changes(cx);
+                }
+            });
+        }));
     }
 
     /// Adds dropped folders. Scanning a big folder can take a while, so it runs
@@ -742,7 +861,7 @@ impl GritApp {
         true
     }
 
-    /// Tab or Shift+Tab. The open theme list keeps GPUI Kit's own order.
+    /// Ctrl+Right or Ctrl+Left. The open theme list keeps its own keys.
     fn on_panel_key(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.theme_open {
             cx.propagate();
@@ -753,20 +872,20 @@ impl GritApp {
             .as_ref()
             .and_then(|p| self.views.get(p))
             .cloned();
-        self.cycle_focus(back, view.as_ref(), window, cx);
+        self.move_focus(back, view.as_ref(), window, cx);
     }
 
-    /// Gives the keys to the next panel, in the order repo list, refs, then
-    /// Local changes or Commits, and round again; `back` goes the other
-    /// way. Without an open repo, the repo list keeps them.
-    fn cycle_focus(
+    /// Gives the keys to the panel to the right, in the order repo list,
+    /// refs, then Local changes or Commits; `back` goes left. The ends do
+    /// not wrap around. Without an open repo, the repo list keeps them.
+    fn move_focus(
         &mut self,
         back: bool,
         view: Option<&Entity<RepoView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        const PANELS: usize = 3;
+        const LAST: usize = 2;
         // Keys anywhere else in the repo, such as in the commit box or on a
         // header button, count as the tab beside the refs.
         let now = if self.sidebar_frame.contains_focused(window, cx) {
@@ -778,12 +897,14 @@ impl GritApp {
         } else {
             None
         };
-        // From nowhere, Tab starts at the repo list and Shift+Tab at the
-        // tab beside the refs.
+        // From nowhere, Right starts at the repo list and Left at the tab
+        // beside the refs. At either end, the keys stay where they are.
         let mut next = match now {
-            Some(now) if back => (now + PANELS - 1) % PANELS,
-            Some(now) => (now + 1) % PANELS,
-            None if back => 2,
+            Some(0) if back => return,
+            Some(LAST) if !back => return,
+            Some(now) if back => now - 1,
+            Some(now) => now + 1,
+            None if back => LAST,
             None => 0,
         };
         let Some(view) = view else {
@@ -1528,6 +1649,7 @@ impl GritApp {
         let menu_app = app.clone();
         let open_id = self.selected.as_deref().map(work_folder_id);
         let changed = self.changed.clone();
+        let counts = self.counts.clone();
         let pinned_rows = (!self.pinned_tab).then(|| self.pinned_rows.clone());
         let rows = tree(&self.tree, move |ix, entry, tree_selected, _window, cx| {
             let selected = open_id.as_ref() == Some(&entry.item().id);
@@ -1536,7 +1658,7 @@ impl GritApp {
             // Like Fork: a solid yellow folder, a book for a repo, a branch
             // in the accent colour for a linked worktree, a purple package
             // for a submodule, so it stands apart from a repo.
-            let (icon, color, dim, dirty, kind) = match nodes.get(&item.id) {
+            let (icon, color, dim, dirty, kind, sync) = match nodes.get(&item.id) {
                 Some(Node::WorkFolder {
                     path,
                     kind,
@@ -1548,9 +1670,24 @@ impl GritApp {
                         FolderKind::Linked => ("icons/git-branch.svg", theme.info),
                         FolderKind::Submodule => ("icons/package.svg", theme.magenta),
                     };
-                    (icon, color, *missing, changed.contains(path), Some(*kind))
+                    let sync = counts.get(path).copied();
+                    (
+                        icon,
+                        color,
+                        *missing,
+                        changed.contains(path),
+                        Some(*kind),
+                        sync,
+                    )
                 }
-                _ => ("icons/folder-solid.svg", folder_color(), false, false, None),
+                _ => (
+                    "icons/folder-solid.svg",
+                    folder_color(),
+                    false,
+                    false,
+                    None,
+                    None,
+                ),
             };
             let why_dim = if kind == Some(FolderKind::Submodule) {
                 "not initialized"
@@ -1618,8 +1755,12 @@ impl GritApp {
                                 .child(label),
                         )
                         .when(dim, |el| el.child(div().text_xs().child(why_dim)))
+                        .child(div().flex_1())
+                        .children(
+                            sync.and_then(|(ahead, behind)| sync_counts(ahead, behind, theme)),
+                        )
                         .when(pinned, |el| {
-                            el.child(div().flex_1()).child(
+                            el.child(
                                 Icon::empty()
                                     .path("icons/pin.svg")
                                     .xsmall()
@@ -1916,6 +2057,44 @@ fn read_folders(repos: Vec<PathBuf>) -> Folders {
 }
 
 /// Every repo in the library, on its own or in a group.
+/// Commits to pull and to push, as `↓2 ↑1`, after a repo or branch name.
+/// `None` when there are neither.
+pub fn sync_counts(ahead: u32, behind: u32, theme: &Theme) -> Option<Div> {
+    if ahead == 0 && behind == 0 {
+        return None;
+    }
+    let mut text = Vec::new();
+    if behind > 0 {
+        text.push(format!("↓{behind}"));
+    }
+    if ahead > 0 {
+        text.push(format!("↑{ahead}"));
+    }
+    Some(
+        div()
+            .flex_none()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(text.join(" ")),
+    )
+}
+
+/// Fetches every repo in `repos` in the background, four at a time.
+fn fetch_all(repos: &[PathBuf]) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..repos.len().min(4) {
+            scope.spawn(|| {
+                while let Some(repo) = repos.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    // Quiet on purpose; see `GritApp::fetch_due`.
+                    let _ = remote::fetch_in_background(repo);
+                }
+            });
+        }
+    });
+}
+
 fn all_repos(library: &Library) -> Vec<PathBuf> {
     library
         .entries

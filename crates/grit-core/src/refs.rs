@@ -25,6 +25,10 @@ pub struct Branch {
     pub target: gix::ObjectId,
     /// The branch checked out in this work folder.
     pub is_head: bool,
+    /// Commits to push to and to pull from its upstream. Zero for remote
+    /// branches, and for a branch with no upstream.
+    pub ahead: u32,
+    pub behind: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +87,7 @@ pub fn refs(path: &Path) -> Result<Refs> {
         });
     }
 
+    let tracking = tracking(path);
     let platform = repo.references()?;
     for reference in platform.local_branches()? {
         let Ok(mut reference) = reference else {
@@ -92,10 +97,13 @@ pub fn refs(path: &Path) -> Result<Refs> {
         let Ok(id) = reference.peel_to_id() else {
             continue;
         };
+        let (ahead, behind) = tracking.get(&full).copied().unwrap_or_default();
         out.branches.push(Branch {
             name: full.trim_start_matches("refs/heads/").to_string(),
             target: id.detach(),
             is_head: head.as_deref() == Some(full.as_str()),
+            ahead,
+            behind,
         });
     }
     for reference in platform.remote_branches()? {
@@ -128,6 +136,8 @@ pub fn refs(path: &Path) -> Result<Refs> {
                 name: name.to_string(),
                 target: id.detach(),
                 is_head: false,
+                ahead: 0,
+                behind: 0,
             });
         }
     }
@@ -167,6 +177,44 @@ pub fn refs(path: &Path) -> Result<Refs> {
     out.tags.sort_by(|a, b| by_name(&a.name, &b.name));
     out.submodules.sort_by(|a, b| by_name(&a.name, &b.name));
     Ok(out)
+}
+
+/// Commits to push and to pull for each local branch with an upstream, by
+/// full ref name. git works these out faster than walking both sides here.
+fn tracking(path: &Path) -> std::collections::HashMap<String, (u32, u32)> {
+    let Ok(out) = git(
+        path,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%00%(upstream:track,nobracket)",
+            "refs/heads",
+        ],
+        None,
+    ) else {
+        return Default::default();
+    };
+    String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| {
+            let (name, track) = line.split_once('\0')?;
+            let counts = parse_track(track);
+            (counts != (0, 0)).then(|| (name.to_string(), counts))
+        })
+        .collect()
+}
+
+/// Reads `%(upstream:track,nobracket)`: `ahead 2, behind 1`, `ahead 2`,
+/// `behind 1`, `gone` or nothing.
+fn parse_track(track: &str) -> (u32, u32) {
+    let mut counts = (0, 0);
+    for part in track.split(", ") {
+        if let Some(n) = part.strip_prefix("ahead ") {
+            counts.0 = n.parse().unwrap_or(0);
+        } else if let Some(n) = part.strip_prefix("behind ") {
+            counts.1 = n.parse().unwrap_or(0);
+        }
+    }
+    counts
 }
 
 /// `git stash list`, newest first. A repo with no stash has none.
@@ -214,6 +262,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn upstream_tracking_reads_ahead_and_behind() {
+        assert_eq!(parse_track("ahead 2, behind 1"), (2, 1));
+        assert_eq!(parse_track("ahead 3"), (3, 0));
+        assert_eq!(parse_track("behind 4"), (0, 4));
+        assert_eq!(parse_track("gone"), (0, 0));
+        assert_eq!(parse_track(""), (0, 0));
     }
 
     #[test]

@@ -247,6 +247,11 @@ impl Library {
         self.pinned.iter().any(|p| same_path(p, path))
     }
 
+    /// Whether `path` is pinned or inside a pinned folder.
+    pub fn is_under_pin(&self, path: &Path) -> bool {
+        path.ancestors().any(|a| self.is_pinned(a))
+    }
+
     /// Puts a repo or folder on the Pinned tab, last. False if it was there.
     pub fn pin(&mut self, path: &Path) -> bool {
         if self.is_pinned(path) {
