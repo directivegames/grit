@@ -732,18 +732,20 @@ impl Render for FilesPanel {
         v_flex()
             .size_full()
             .track_focus(&self.frame)
+            // Like the Commits tab: the search box on top, then the tinted
+            // header over the list.
+            .child(self.render_search_bar(cx))
             .child(
-                tint_header(div(), focused, &theme)
+                tint_header(h_flex(), focused, &theme)
                     .flex_none()
+                    .h(upx(24.))
                     .px_2()
-                    .py_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .border_b_1()
                     .border_color(theme.border)
                     .child(name),
             )
-            .child(self.render_search_bar(cx))
             .child(
                 div()
                     .flex_1()
