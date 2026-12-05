@@ -33,6 +33,8 @@ pub struct WebPage {
     home: Option<String>,
     /// The address shown over the page.
     url: Option<SharedString>,
+    /// A page asked for before the browser started, to open in place of home.
+    first_url: Option<String>,
     view: Option<WebView>,
     /// Kept for as long as the view, which was made with it.
     _context: Option<WebContext>,
@@ -60,6 +62,7 @@ impl WebPage {
         Self {
             url: home.clone().map(Into::into),
             home,
+            first_url: None,
             view: None,
             _context: None,
             error: None,
@@ -86,6 +89,18 @@ impl WebPage {
             _ => {}
         }
         self.url = self.home.clone().map(Into::into);
+        cx.notify();
+    }
+
+    /// Opens `url` in the browser, such as a CI check's page.
+    pub fn open(&mut self, url: String, cx: &mut Context<Self>) {
+        match &self.view {
+            Some(view) => {
+                let _ = view.load_url(&url);
+            }
+            None => self.first_url = Some(url.clone()),
+        }
+        self.url = Some(url.into());
         cx.notify();
     }
 
@@ -145,6 +160,7 @@ impl WebPage {
         let Some(home) = self.home.clone() else {
             return;
         };
+        let home = self.first_url.take().unwrap_or(home);
         let mut context = WebContext::new(data_folder());
         let (moved, titled, opened) = (
             self.events.clone(),

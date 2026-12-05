@@ -7,6 +7,7 @@
 mod app;
 mod assets;
 mod changes_panel;
+mod ci;
 mod cleanup_dialog;
 mod commit_panel;
 mod confirm;

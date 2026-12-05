@@ -25,6 +25,7 @@ use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
 use grit_core::settings::{self, SCALE_STEP, Settings, ThemeChoice};
 
+use crate::ci::Ci;
 use crate::confirm::{Question, confirm};
 use crate::diff_view::tree_selection;
 use crate::prefs;
@@ -113,6 +114,11 @@ pub struct GritApp {
     /// branch, shown after its name. Folders with neither are left out.
     counts: Rc<HashMap<PathBuf, (u32, u32)>>,
     _check_changes: Option<Task<()>>,
+    /// The CI status of every work folder; see [`crate::ci`].
+    ci: Entity<Ci>,
+    /// When grit last read every folder's CI status, and how many folders
+    /// there were, so a new folder is read without waiting.
+    ci_checked: Option<(Instant, usize)>,
     /// When grit last tried to fetch each repo in the background, so a
     /// fetch that fails waits as long as one that works.
     fetch_tries: HashMap<PathBuf, SystemTime>,
@@ -181,6 +187,9 @@ const FETCH_LOOK: Duration = Duration::from_secs(60);
 const FETCH_PINNED: Duration = Duration::from_secs(5 * 60);
 const FETCH_OTHERS: Duration = Duration::from_secs(30 * 60);
 
+/// How often grit reads the CI status of every repo in the list.
+const CI_EVERY: Duration = Duration::from_secs(5 * 60);
+
 /// How long the repo list takes to slide in or out.
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(220);
 
@@ -228,7 +237,9 @@ impl GritApp {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(Updater::new);
         let theme_picker = cx.new(ThemePicker::new);
+        let ci = crate::ci::store(cx);
         let subscriptions = vec![
+            cx.observe(&ci, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &theme_picker,
                 window,
@@ -309,6 +320,8 @@ impl GritApp {
             changed: Rc::default(),
             counts: Rc::default(),
             _check_changes: None,
+            ci,
+            ci_checked: None,
             fetch_tries: HashMap::new(),
             _fetch_timer: None,
             fetching: None,
@@ -593,22 +606,8 @@ impl GritApp {
     /// Reads every work folder's local changes and commits to push and
     /// pull, off the UI thread, to mark them in the list.
     fn check_changes(&mut self, cx: &mut Context<Self>) {
-        let mut folders = all_repos(&self.library);
-        folders.extend(
-            self.worktrees
-                .values()
-                .flatten()
-                .filter(|w| !w.is_main && !w.missing)
-                .map(|w| w.path.clone()),
-        );
-        folders.extend(
-            self.submodules
-                .values()
-                .flatten()
-                .flat_map(Submodule::flatten)
-                .filter(|m| m.initialized)
-                .map(|m| m.path.clone()),
-        );
+        let folders = self.work_folders();
+        self.check_ci(folders.clone(), cx);
         let task = cx.background_spawn(async move { status::marks(&folders) });
         self._check_changes = Some(cx.spawn(async move |this, cx| {
             let found = task.await;
@@ -630,6 +629,41 @@ impl GritApp {
                 cx.notify();
             });
         }));
+    }
+
+    /// Every work folder in the list: repos, linked worktrees and
+    /// initialized submodules.
+    fn work_folders(&self) -> Vec<PathBuf> {
+        let mut folders = all_repos(&self.library);
+        folders.extend(
+            self.worktrees
+                .values()
+                .flatten()
+                .filter(|w| !w.is_main && !w.missing)
+                .map(|w| w.path.clone()),
+        );
+        folders.extend(
+            self.submodules
+                .values()
+                .flatten()
+                .flat_map(Submodule::flatten)
+                .filter(|m| m.initialized)
+                .map(|m| m.path.clone()),
+        );
+        folders
+    }
+
+    /// Reads the CI status of every folder in the list, at most every few
+    /// minutes, or at once when there are new folders. One request per
+    /// GitHub host covers all of them.
+    fn check_ci(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let due = self
+            .ci_checked
+            .is_none_or(|(at, count)| at.elapsed() >= CI_EVERY || folders.len() > count);
+        if due {
+            self.ci_checked = Some((Instant::now(), folders.len()));
+            self.ci.update(cx, |ci, cx| ci.check(folders, cx));
+        }
     }
 
     /// Keeps the open repo's mark in step with its status, which it reads
@@ -677,6 +711,8 @@ impl GritApp {
     /// due. Does nothing while the last round still runs. Errors stay
     /// quiet: a remote that needs a password waits for the user's own fetch.
     fn fetch_due(&mut self, cx: &mut Context<Self>) {
+        let folders = self.work_folders();
+        self.check_ci(folders, cx);
         if self.fetching.is_some() {
             return;
         }
@@ -1877,6 +1913,7 @@ impl GritApp {
         let open_id = self.selected.as_deref().map(work_folder_id);
         let changed = self.changed.clone();
         let counts = self.counts.clone();
+        let ci_states = Rc::new(self.ci.read(cx).states());
         let locked: HashSet<PathBuf> = self
             .worktrees
             .values()
@@ -1942,6 +1979,10 @@ impl GritApp {
             let is_locked = match nodes.get(&item.id) {
                 Some(Node::WorkFolder { path, .. }) => locked.contains(path),
                 _ => false,
+            };
+            let ci_state = match nodes.get(&item.id) {
+                Some(Node::WorkFolder { path, .. }) => ci_states.get(path).copied(),
+                _ => None,
             };
             // A submodule row has a button to take it off the list, shown
             // while the pointer is on the row.
@@ -2026,6 +2067,7 @@ impl GritApp {
                                 .group_hover(row_group.clone(), |el| el.visible())
                                 .child(button)
                         }))
+                        .children(ci_state.map(|state| crate::ci::mark(state, theme)))
                         .children(
                             sync.and_then(|(ahead, behind)| sync_counts(ahead, behind, theme)),
                         )
@@ -2359,25 +2401,29 @@ fn read_folders(repos: Vec<PathBuf>) -> Folders {
 }
 
 /// Every repo in the library, on its own or in a group.
-/// Commits to pull and to push, as `↓2 ↑1`, after a repo or branch name.
-/// `None` when there are neither.
+/// Commits to pull and to push, as `2↓ 1↑`, after a repo or branch name.
+/// The numbers are in the main text colour and the arrows grey, so the
+/// numbers read first. `None` when there are neither.
 pub fn sync_counts(ahead: u32, behind: u32, theme: &Theme) -> Option<Div> {
     if ahead == 0 && behind == 0 {
         return None;
     }
-    let mut text = Vec::new();
-    if behind > 0 {
-        text.push(format!("↓{behind}"));
-    }
-    if ahead > 0 {
-        text.push(format!("↑{ahead}"));
-    }
+    let number = theme.foreground;
+    let count = |n: u32, arrow: &'static str| {
+        (n > 0).then(|| {
+            h_flex()
+                .child(div().text_color(number).child(n.to_string()))
+                .child(arrow)
+        })
+    };
     Some(
-        div()
+        h_flex()
             .flex_none()
+            .gap_1()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child(text.join(" ")),
+            .children(count(behind, "↓"))
+            .children(count(ahead, "↑")),
     )
 }
 

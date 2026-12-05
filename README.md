@@ -11,6 +11,7 @@ A fast desktop git client for people who work in many repos and worktrees at onc
 - **Every repo in one window.** Repos, worktrees and submodules sit in one list, each marked when it has local changes or commits to pull and push. grit fetches them all in the background, so the counts stay current.
 - **Fast on big repos.** git work runs off the UI thread, the history streams in as it is read, and long lists draw only the rows on screen.
 - **Stage what you mean.** Stage, unstage or discard whole files, single hunks, or the lines you click.
+- **CI at a glance.** Each repo in the list shows whether GitHub's checks on its branch passed, failed or are still running, using the GitHub sign-in you already have.
 - **Clean up merged branches.** One dialog lists a remote's branches that are already merged, with when and by which commit, and deletes the ones you tick.
 - **The remote's website in a tab.** The repo's GitHub or GitLab page opens inside grit, next to its history.
 - **See the page, not just the diff.** Markdown and HTML changes show as the page they make, and images show before and after.
@@ -33,13 +34,14 @@ The builds are not signed yet, so the first start shows a warning. On Windows, c
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of the row means its branch has 2 commits to pull and 1 to push. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
+A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of the row means its branch has 2 commits to pull and 1 to push. The refresh button above the list scans the folders again and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS) and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
 
 ## What you can do
 
 ### Many repos at once
 
-- **Repo list:** every repo, worktree and submodule in one tree, with `*` for local changes and `↓2 ↑1` for commits to pull and push. Pin the ones you use most to the **Pinned** tab. Ctrl+P jumps to a repo by name, and Ctrl+Tab goes back to the one before.
+- **Repo list:** every repo, worktree and submodule in one tree, with `*` for local changes and `2↓ 1↑` for commits to pull and push. Pin the ones you use most to the **Pinned** tab. Ctrl+P jumps to a repo by name, and Ctrl+Tab goes back to the one before.
+- **CI status:** a tick, a cross or a dot after a repo's name says whether the checks on its branch passed, failed or are still running on GitHub. It is the commit you last fetched from the branch's upstream, so commits you have not pushed don't count. The CI button in the header lists the checks: failed and running jobs first, then passed jobs folded under their workflow, then skipped jobs. Each shows how long it took. Click a workflow to open it, or a job to see its log in the Website tab. The keys work too: Up and Down move, Enter opens, Right and Left open and fold a workflow, and Esc closes the list. grit reads every repo's status every 5 minutes, and the open repo's every 20 seconds while its checks run or just after you push. It uses the GitHub sign-in you already have: `gh auth login`, or the one git keeps for HTTPS (Git Credential Manager, the macOS keychain). It never asks for one, and with none, nothing shows. GitHub and GitHub Enterprise only.
 - **Worktrees:** right-click a repo or worktree for **New worktree…**, or a branch in the left column for **New worktree for…**. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. **Prune worktrees** forgets ones whose folder is gone.
 - **Submodules:** open them like any repo, as you do worktrees; add, update, sync or remove them. A submodule joins the repo list when you double-click it in the refs tree, and stays until you hide it: hover its row and click the eye, or right-click it. The repo filter finds every submodule.
 
@@ -130,7 +132,7 @@ grit checks for a new release when it starts and every 5 minutes after, and show
 
 ## Data
 
-Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The Website tab keeps its sign-ins and cache in a `webview` folder there. grit changes a repo only when you ask it to.
+Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The Website tab keeps its sign-ins and cache in a `webview` folder there. The GitHub token grit uses for CI status stays in memory and is never saved. grit changes a repo only when you ask it to.
 
 ## Not there yet
 

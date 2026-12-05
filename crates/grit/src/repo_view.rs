@@ -12,6 +12,7 @@ use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{
     SearchableVec, Select, SelectEvent, SelectGroup, SelectItem, SelectState,
@@ -40,6 +41,7 @@ use grit_core::watch::{self, GitWatcher, WorkWatcher};
 use grit_core::{branch, cleanup, remote, stash, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
+use crate::ci::{self, Ci};
 use crate::cleanup_dialog;
 use crate::commit_panel::{CommitPanel, CommitPanelEvent};
 use crate::confirm::{Question, confirm};
@@ -50,6 +52,7 @@ use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::web_page::WebPage;
+use grit_core::ci::Row;
 
 mod conflicts;
 
@@ -228,6 +231,15 @@ const MAX_COMMITS: usize = 200_000;
 const ROW_HEIGHT: f32 = 26.;
 /// How long a notice that a write worked stays under the header.
 const NOTICE_TIME: Duration = Duration::from_secs(5);
+
+/// How often an open repo's CI status is read while its checks run, how
+/// long after a push it is read that often, and how soon a git change may
+/// read it again.
+const CI_POLL: Duration = Duration::from_secs(20);
+const CI_AFTER_PUSH: Duration = Duration::from_secs(3 * 60);
+const CI_SOON: Duration = Duration::from_secs(30);
+/// How many rows Page Up and Page Down move in the list of checks.
+const CI_PAGE: usize = 8;
 /// How long typing in the commit search must pause before it searches.
 const SEARCH_DELAY: Duration = Duration::from_millis(150);
 /// The same for a search of the changes, which is slower to run.
@@ -330,6 +342,26 @@ pub struct RepoView {
     web: Option<Entity<WebPage>>,
     /// This repo is the one on show in the window.
     on_show: bool,
+    /// The CI status of every work folder; this view shows its own.
+    ci: Entity<Ci>,
+    /// The list of checks under the CI button is open.
+    ci_open: bool,
+    /// The workflows opened in the list of checks, and whether the skipped
+    /// checks are open.
+    ci_unfolded: std::collections::HashSet<String>,
+    ci_skipped_open: bool,
+    /// The list of checks has the keys while it is open.
+    ci_focus: FocusHandle,
+    /// The row of the list the keys are on, as an index into
+    /// `Status::rows`.
+    ci_cursor: Option<usize>,
+    ci_scroll: ScrollHandle,
+    /// When this view last asked for its CI status.
+    ci_checked: Option<Instant>,
+    /// When grit last pushed from this view: CI is read often for a while
+    /// after, as the checks start and finish.
+    pushed_at: Option<Instant>,
+    _ci_poll: Task<()>,
     /// The shell in this work folder, started the first time it is shown.
     terminal: Option<Entity<TerminalView>>,
     show_terminal: bool,
@@ -394,7 +426,19 @@ impl RepoView {
         let scope = prefs::commit_scope(&path, cx);
         let web_task = Self::load_web_url(path.clone(), cx);
         let (watcher, watch_task) = Self::watch(path.clone(), cx);
+        let ci = ci::store(cx);
+        let ci_seen = cx.observe(&ci, |_, _, cx| cx.notify());
         Self {
+            ci,
+            ci_open: false,
+            ci_unfolded: Default::default(),
+            ci_skipped_open: false,
+            ci_focus: cx.focus_handle(),
+            ci_cursor: None,
+            ci_scroll: ScrollHandle::new(),
+            ci_checked: None,
+            pushed_at: None,
+            _ci_poll: Self::poll_ci(cx),
             history_signature: None,
             _signature_task: Self::read_signature(path.clone(), cx),
             _watcher: watcher,
@@ -439,7 +483,7 @@ impl RepoView {
             _web_task: web_task,
             web: None,
             on_show: true,
-            _subscriptions: Vec::new(),
+            _subscriptions: vec![ci_seen],
             file_history: None,
             search_box: None,
             search: Search::default(),
@@ -467,6 +511,7 @@ impl RepoView {
     /// as a commit in the terminal: the status and refs, and the commit list
     /// when a branch, tag or HEAD moved.
     pub fn catch_up(&mut self, cx: &mut Context<Self>) {
+        self.check_ci(false, cx);
         if self.busy {
             return; // The write running now reloads everything when it ends.
         }
@@ -975,6 +1020,10 @@ impl RepoView {
                 this.reload_history(cx);
                 this.refresh(cx);
                 this._web_task = Self::load_web_url(this.path.clone(), cx);
+                if worked && op == Some(RemoteOp::Push) {
+                    this.pushed_at = Some(Instant::now());
+                }
+                this.check_ci(true, cx);
                 then(this, cx);
             });
         }));
@@ -1897,6 +1946,7 @@ impl RepoView {
     /// Fetch, pull, rebase and push, with the commits to pull and push in
     /// badges on their buttons, then the folder and the remote's website.
     fn render_actions(&self, ahead: usize, behind: usize, cx: &mut Context<Self>) -> Div {
+        let ci_button = self.render_ci(cx);
         let busy = self.busy;
         let has_remotes = self
             .refs
@@ -1945,6 +1995,7 @@ impl RepoView {
         };
         h_flex()
             .gap_1()
+            .children(ci_button)
             .child(op_button(
                 "fetch",
                 "Fetch",
@@ -2285,8 +2336,219 @@ impl RepoView {
 
     /// Shows the browser only while its tab and this repo are on show,
     /// making it the first time.
+    /// Asks for this folder's CI status again. Unless `now`, not if it was
+    /// asked for in the last half minute, as git changes come in bursts.
+    fn check_ci(&mut self, now: bool, cx: &mut Context<Self>) {
+        if !now && self.ci_checked.is_some_and(|at| at.elapsed() < CI_SOON) {
+            return;
+        }
+        self.ci_checked = Some(Instant::now());
+        let path = self.path.clone();
+        self.ci.update(cx, |ci, cx| ci.check(vec![path], cx));
+    }
+
+    /// Reads the CI status every little while when it matters: while this
+    /// repo is on show and its checks run, or soon after a push, before
+    /// they have started. The repo list's own round covers the rest.
+    fn poll_ci(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CI_POLL).await;
+                let alive = this.update(cx, |this, cx| {
+                    let running = this
+                        .ci
+                        .read(cx)
+                        .status(&this.path)
+                        .is_some_and(|(_, s)| s.state == grit_core::ci::State::Running);
+                    let pushed = this
+                        .pushed_at
+                        .is_some_and(|at| at.elapsed() < CI_AFTER_PUSH);
+                    if this.on_show && (running || pushed) {
+                        this.check_ci(true, cx);
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    /// Opens or folds a workflow in the list of checks; `None` is the
+    /// skipped checks.
+    fn toggle_ci_group(&mut self, group: Option<String>, cx: &mut Context<Self>) {
+        match group {
+            Some(name) => {
+                if !self.ci_unfolded.remove(&name) {
+                    self.ci_unfolded.insert(name);
+                }
+            }
+            None => self.ci_skipped_open = !self.ci_skipped_open,
+        }
+        cx.notify();
+    }
+
+    fn set_ci_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open && !self.ci_open {
+            self.ci_cursor = self
+                .ci_rows(cx)
+                .and_then(|(status, rows)| rows.iter().position(|row| status.can_pick(row)));
+        }
+        self.ci_open = open;
+        self.sync_web(cx);
+        cx.notify();
+    }
+
+    /// This folder's checks and the rows of the list as it is now.
+    fn ci_rows(&self, cx: &App) -> Option<(grit_core::ci::Status, Vec<Row>)> {
+        let (_, status) = self.ci.read(cx).status(&self.path)?;
+        let rows = status.rows(&self.ci_unfolded, self.ci_skipped_open);
+        Some((status.clone(), rows))
+    }
+
+    /// Does what a row of the list of checks does, from a click or the
+    /// keys: opens a check's log, or opens or folds a workflow.
+    fn pick_ci_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((status, rows)) = self.ci_rows(cx) else {
+            return;
+        };
+        self.ci_cursor = Some(ix);
+        match rows.get(ix) {
+            Some(Row::Check { index, .. }) => {
+                if let Some(url) = status.checks.get(*index).and_then(|c| c.url.clone()) {
+                    self.open_ci_page(url, window, cx);
+                }
+            }
+            Some(Row::Workflow { name, .. }) => self.toggle_ci_group(Some(name.clone()), cx),
+            Some(Row::Skipped { .. }) => self.toggle_ci_group(None, cx),
+            Some(Row::Passed) | None => {}
+        }
+    }
+
+    /// The list keys in the list of checks: Up, Down, Page Up, Page Down,
+    /// Home and End move over the rows that do something; Enter or Space
+    /// does it; Right opens a workflow and Left folds it, or goes from a job
+    /// up to its workflow. Esc closes the list (the popover does that).
+    fn on_ci_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        if keys.modifiers.control || keys.modifiers.platform || keys.modifiers.alt {
+            return;
+        }
+        let Some((status, rows)) = self.ci_rows(cx) else {
+            return;
+        };
+        let picks: Vec<usize> = (0..rows.len())
+            .filter(|&i| status.can_pick(&rows[i]))
+            .collect();
+        let cursor = self.ci_cursor.filter(|c| picks.contains(c));
+        let key = keys.key.as_str();
+        match (key, cursor.and_then(|c| rows.get(c).map(|row| (c, row)))) {
+            ("enter" | "space", Some((c, _))) => {
+                cx.stop_propagation();
+                self.pick_ci_row(c, window, cx);
+            }
+            (
+                "right",
+                Some((c, Row::Workflow { open: false, .. } | Row::Skipped { open: false, .. })),
+            )
+            | (
+                "left",
+                Some((c, Row::Workflow { open: true, .. } | Row::Skipped { open: true, .. })),
+            ) => {
+                cx.stop_propagation();
+                self.pick_ci_row(c, window, cx);
+            }
+            (
+                "left",
+                Some((
+                    c,
+                    Row::Check {
+                        index,
+                        indent: true,
+                        ..
+                    },
+                )),
+            ) => {
+                cx.stop_propagation();
+                let parent = rows[..c].iter().rposition(
+                    |row| matches!(row, Row::Workflow { jobs, .. } if jobs.contains(index)),
+                );
+                if let Some(parent) = parent {
+                    self.ci_cursor = Some(parent);
+                    self.ci_scroll.scroll_to_item(parent);
+                    cx.notify();
+                }
+            }
+            ("left" | "right", _) => cx.stop_propagation(),
+            (key, _) => {
+                let at = cursor.and_then(|c| picks.iter().position(|&p| p == c));
+                if let Some(next) = nav::step(key, at, picks.len(), CI_PAGE) {
+                    cx.stop_propagation();
+                    self.ci_cursor = Some(picks[next]);
+                    self.ci_scroll.scroll_to_item(picks[next]);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Shows a check's page, or the commit's checks, in the Website tab.
+    fn open_ci_page(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_ci_open(false, cx);
+        self.show_page(Page::Web, window, cx);
+        if let Some(web) = &self.web {
+            web.update(cx, |web, cx| web.open(url, cx));
+        }
+    }
+
+    /// The CI button in the header, with the list of checks it opens.
+    /// `None` when the branch's pushed commit has no checks, or grit cannot
+    /// read them.
+    fn render_ci(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (target, status) = self.ci.read(cx).status(&self.path)?.clone();
+        let color = ci::color(status.state, cx.theme());
+        let label = format!("CI {}", ci::summary(&status));
+        let tooltip = format!("CI on {} at {}", target.upstream, &target.commit[..7]);
+        let (toggle, list) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (focus, scroll) = (self.ci_focus.clone(), self.ci_scroll.clone());
+        Some(
+            Popover::new("ci-popover")
+                .anchor(Anchor::TopRight)
+                .open(self.ci_open)
+                .track_focus(&self.ci_focus)
+                .on_open_change(move |open, _, cx| {
+                    let _ = toggle.update(cx, |this, cx| this.set_ci_open(*open, cx));
+                })
+                .trigger(
+                    Button::new("ci")
+                        .label(label)
+                        .icon(Icon::empty().path(ci::icon(status.state)).text_color(color))
+                        .ghost()
+                        .tooltip(tooltip),
+                )
+                .content(move |_, _, cx| {
+                    let (rows, cursor) = list
+                        .upgrade()
+                        .map(|view| {
+                            let view = view.read(cx);
+                            let rows = status.rows(&view.ci_unfolded, view.ci_skipped_open);
+                            (rows, view.ci_cursor)
+                        })
+                        .unwrap_or_default();
+                    let keys = list.clone();
+                    ci_list(&target, &status, &rows, cursor, &scroll, list.clone(), cx)
+                        .track_focus(&focus)
+                        .on_key_down(move |event, window, cx| {
+                            let _ = keys.update(cx, |this, cx| this.on_ci_key(event, window, cx));
+                        })
+                })
+                .into_any_element(),
+        )
+    }
+
     fn sync_web(&mut self, cx: &mut Context<Self>) {
-        let shown = self.page == Page::Web && self.on_show;
+        // The browser would cover the list of checks.
+        let shown = self.page == Page::Web && self.on_show && !self.ci_open;
         if shown && self.web.is_none() {
             let home = self.web_url.clone();
             self.web = Some(cx.new(|cx| WebPage::new(home, cx)));
@@ -3768,4 +4030,177 @@ impl Render for RepoView {
             .children(self.render_notice(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
+}
+
+/// The list under the CI button, drawn from `rows` (see `Status::rows`):
+/// failed and running checks first, then the passed ones folded under their
+/// workflow, then the skipped ones folded at the bottom. `cursor` is the row
+/// the keys are on.
+fn ci_list(
+    target: &grit_core::ci::Target,
+    status: &grit_core::ci::Status,
+    rows: &[Row],
+    cursor: Option<usize>,
+    scroll: &ScrollHandle,
+    view: WeakEntity<RepoView>,
+    cx: &App,
+) -> Div {
+    use grit_core::ci::{State, format_duration, span};
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let cursor_bg = selection_color(true, theme);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let small = |text: String| div().flex_none().text_xs().text_color(muted).child(text);
+    let chevron = |open: bool| {
+        Icon::empty()
+            .path(if open {
+                "icons/chevron-down.svg"
+            } else {
+                "icons/chevron-right.svg"
+            })
+            .small()
+            .text_color(muted)
+    };
+    let items = rows.iter().enumerate().map(|(ix, row)| {
+        let pickable = status.can_pick(row);
+        let base = h_flex()
+            .id(("ci-row", ix))
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(upx(4.))
+            .when(cursor == Some(ix), |el| el.bg(cursor_bg))
+            .when(pickable, |el| {
+                let view = view.clone();
+                el.cursor_pointer()
+                    .hover(|el| el.bg(theme.list_hover))
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.pick_ci_row(ix, window, cx));
+                    })
+            });
+        match row {
+            Row::Check {
+                index,
+                indent,
+                workflow,
+            } => {
+                let check = &status.checks[*index];
+                let skipped = check.skipped();
+                let icon = match check.note.as_deref() {
+                    Some("queued") => Some("icons/clock.svg"),
+                    Some("skipped") => None,
+                    _ => Some(ci::icon(check.state)),
+                };
+                let mut detail: Vec<String> = Vec::new();
+                if *workflow && let Some(w) = &check.workflow {
+                    detail.push(w.clone());
+                }
+                if let Some(note) = check.note.as_deref().filter(|n| *n != "skipped") {
+                    detail.push(note.to_string());
+                }
+                if let Some(secs) = check.duration(now).filter(|_| !skipped) {
+                    detail.push(format_duration(secs));
+                }
+                base.when(*indent, |el| el.pl(upx(30.)))
+                    .when(skipped, |el| el.text_color(muted))
+                    .children(icon.map(|icon| {
+                        Icon::empty()
+                            .path(icon)
+                            .small()
+                            .text_color(ci::color(check.state, theme))
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(check.name.clone()),
+                    )
+                    .when(!detail.is_empty(), |el| el.child(small(detail.join(" · "))))
+                    .into_any_element()
+            }
+            Row::Passed => div()
+                .px_2()
+                .pt_2()
+                .text_xs()
+                .text_color(muted)
+                .child("Passed")
+                .into_any_element(),
+            Row::Workflow { name, open, jobs } => {
+                let mut detail = match jobs.len() {
+                    1 => "1 job".to_string(),
+                    n => format!("{n} jobs"),
+                };
+                if let Some(secs) = span(&status.checks, jobs, now) {
+                    detail.push_str(&format!(" · {}", format_duration(secs)));
+                }
+                base.child(chevron(*open))
+                    .child(
+                        Icon::empty()
+                            .path(ci::icon(State::Passed))
+                            .small()
+                            .text_color(ci::color(State::Passed, theme)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(small(detail))
+                    .into_any_element()
+            }
+            Row::Skipped { open, count } => base
+                .mt_1()
+                .border_t_1()
+                .border_color(theme.border)
+                .text_color(muted)
+                .child(chevron(*open))
+                .child(Icon::empty().path("icons/skip-forward.svg").small())
+                .child(format!("{count} skipped"))
+                .into_any_element(),
+        }
+    });
+    let mut counts: Vec<String> = Vec::new();
+    for (n, word) in [
+        (status.count(State::Failed), "failed"),
+        (status.count(State::Running), "running"),
+        (status.count(State::Passed), "passed"),
+    ] {
+        if n > 0 {
+            counts.push(format!("{n} {word}"));
+        }
+    }
+    let more = status.total.saturating_sub(status.checks.len());
+    v_flex()
+        .w(upx(400.))
+        .gap_0p5()
+        .text_sm()
+        .child(
+            div()
+                .px_2()
+                .pb_1()
+                .text_xs()
+                .text_color(muted)
+                .child(format!(
+                    "{} at {} · {}",
+                    target.upstream,
+                    &target.commit[..7.min(target.commit.len())],
+                    counts.join(", ")
+                )),
+        )
+        .child(
+            v_flex()
+                .id("ci-checks")
+                .max_h(upx(560.))
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .children(items),
+        )
+        .when(more > 0, |el| {
+            el.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!("and {more} more")),
+            )
+        })
 }
