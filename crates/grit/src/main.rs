@@ -25,6 +25,7 @@ mod skin;
 mod terminal_view;
 mod theme_picker;
 mod updater;
+mod web_page;
 mod worktree_form;
 mod zoom;
 

@@ -940,11 +940,15 @@ impl GritApp {
             "1" => Some(Page::Local),
             "2" => Some(Page::Commits),
             "3" => Some(Page::Files),
+            "4" => Some(Page::Web),
             _ => None,
         };
         if let Some(page) = page {
-            // The repo list has two tabs of its own; Ctrl+3 is always Files.
-            if self.sidebar_focus.contains_focused(window, cx) && page != Page::Files {
+            // The repo list has two tabs of its own; Ctrl+3 and Ctrl+4 are
+            // always the repo's.
+            if self.sidebar_focus.contains_focused(window, cx)
+                && matches!(page, Page::Local | Page::Commits)
+            {
                 cx.stop_propagation();
                 self.show_tab(matches!(page, Page::Commits), window, cx);
             } else if let Some(view) = view {
@@ -1262,7 +1266,10 @@ impl GritApp {
     fn watch_selected(&mut self, cx: &mut Context<Self>) {
         for (path, view) in &self.views {
             let on = self.selected.as_ref() == Some(path);
-            view.update(cx, |view, cx| view.watch_work_folder(on, cx));
+            view.update(cx, |view, cx| {
+                view.watch_work_folder(on, cx);
+                view.set_on_show(on, cx);
+            });
         }
     }
 

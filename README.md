@@ -33,6 +33,7 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 - **Hunks and lines:** stage, unstage or discard one hunk of a file with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff. Esc drops the picks.
 - **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
 - **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
+- **Website:** the fourth tab shows the repo's page on its remote's website (GitHub, GitLab and others) in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Links that would open a new window open in the tab. Sign-ins stay in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has; grit draws nothing over the page, so the page hides while a dialog is open.
 - **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 - **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
 - **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
@@ -69,7 +70,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+F | Search the commits when the commit list or a commit has the focus; else filter the refs, or the repo list when it has the focus |
 | Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes, Commits or Files. In a text box they move by word |
 | Ctrl+Tab | Back to the repo you had open before |
-| Ctrl+1, Ctrl+2, Ctrl+3 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits or Files tab otherwise (Ctrl+3 is always Files) |
+| Ctrl+1 to Ctrl+4 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits, Files or Website tab otherwise (Ctrl+3 and Ctrl+4 are always Files and Website) |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Shift+Up, Shift+Down | Make the picked range of files or commits longer or shorter |
 | Enter | Stage or unstage the picked files |
@@ -93,7 +94,7 @@ grit checks for a new release when it starts and every 5 minutes after, and show
 
 ## Data
 
-Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. grit changes a repo only when you ask it to.
+Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The Website tab keeps its sign-ins and cache in a `webview` folder there. grit changes a repo only when you ask it to.
 
 ## Not there yet
 

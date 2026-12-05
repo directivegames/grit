@@ -49,6 +49,7 @@ use crate::form::{Form, open_form};
 use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
 use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::web_page::WebPage;
 
 mod conflicts;
 
@@ -79,6 +80,8 @@ pub enum Page {
     Local,
     Commits,
     Files,
+    /// The remote's web page, in a browser inside grit.
+    Web,
 }
 
 /// The branch picker's names for every branch and for the checked-out one.
@@ -323,6 +326,10 @@ pub struct RepoView {
     /// The remote's web page; `None` while unknown or when there is none.
     web_url: Option<String>,
     _web_task: Task<()>,
+    /// The Website tab, made the first time it is shown.
+    web: Option<Entity<WebPage>>,
+    /// This repo is the one on show in the window.
+    on_show: bool,
     /// The shell in this work folder, started the first time it is shown.
     terminal: Option<Entity<TerminalView>>,
     show_terminal: bool,
@@ -430,6 +437,8 @@ impl RepoView {
             _notice_timer: None,
             web_url: None,
             _web_task: web_task,
+            web: None,
+            on_show: true,
             _subscriptions: Vec::new(),
             file_history: None,
             search_box: None,
@@ -1876,6 +1885,9 @@ impl RepoView {
         cx.spawn(async move |this, cx| {
             let url = task.await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(web) = &this.web {
+                    web.update(cx, |web, cx| web.set_home(url.clone(), cx));
+                }
                 this.web_url = url;
                 cx.notify();
             });
@@ -2258,8 +2270,30 @@ impl RepoView {
                     window.focus(&handle, cx);
                 }
             }
+            Page::Web => window.focus(&self.focus, cx),
         }
+        self.sync_web(cx);
         cx.notify();
+    }
+
+    /// Tells the view whether this repo is the one on show, so the browser
+    /// on its Website tab hides when another repo is picked.
+    pub fn set_on_show(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.on_show = on;
+        self.sync_web(cx);
+    }
+
+    /// Shows the browser only while its tab and this repo are on show,
+    /// making it the first time.
+    fn sync_web(&mut self, cx: &mut Context<Self>) {
+        let shown = self.page == Page::Web && self.on_show;
+        if shown && self.web.is_none() {
+            let home = self.web_url.clone();
+            self.web = Some(cx.new(|cx| WebPage::new(home, cx)));
+        }
+        if let Some(web) = &self.web {
+            web.update(cx, |web, _| web.set_shown(shown));
+        }
     }
 
     /// The tab bar over the two pages, with the number of changed files.
@@ -2272,6 +2306,7 @@ impl RepoView {
             Page::Local => 0,
             Page::Commits => 1,
             Page::Files => 2,
+            Page::Web => 3,
         };
         let view = cx.entity().downgrade();
         crate::page_tabs::bar("repo-tabs", selected)
@@ -2290,11 +2325,17 @@ impl RepoView {
                 "Files",
                 selected == 2,
             ))
+            .child(crate::page_tabs::tab(
+                "icons/globe.svg",
+                "Website",
+                selected == 3,
+            ))
             .on_click(move |ix, window, cx| {
                 let page = match *ix {
                     0 => Page::Local,
                     1 => Page::Commits,
-                    _ => Page::Files,
+                    2 => Page::Files,
+                    _ => Page::Web,
                 };
                 let _ = view.update(cx, |this, cx| this.show_page(page, window, cx));
             })
@@ -3549,6 +3590,9 @@ impl Focusable for RepoView {
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_panels(window, cx);
+        // Some actions move to another page by themselves; the browser
+        // must hide then too.
+        self.sync_web(cx);
         if self.want_focus {
             self.want_focus = false;
             window.focus(&self.focus, cx);
@@ -3664,6 +3708,10 @@ impl Render for RepoView {
                     .into_any_element()
             }
             Page::Files => self.render_files_page(cx),
+            Page::Web => self
+                .web
+                .clone()
+                .map_or_else(|| div().into_any_element(), |web| web.into_any_element()),
         };
         let tabs = v_flex()
             .size_full()
