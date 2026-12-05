@@ -36,6 +36,10 @@ pub struct Remote {
     pub name: String,
     pub url: Option<String>,
     pub branches: Vec<Branch>,
+    /// Its default branch, without the remote's name: where `origin/HEAD`
+    /// points. Clone sets it; a remote added by hand has none until
+    /// `git remote set-head <remote> --auto`.
+    pub default: Option<String>,
 }
 
 impl Remote {
@@ -84,6 +88,7 @@ pub fn refs(path: &Path) -> Result<Refs> {
             name: name.to_string(),
             url,
             branches: Vec::new(),
+            default: None,
         });
     }
 
@@ -126,7 +131,19 @@ pub fn refs(path: &Path) -> Result<Refs> {
         };
         let name = &rest[remote.len() + 1..];
         if name == "HEAD" {
-            continue; // origin/HEAD just repeats a branch.
+            // origin/HEAD is not a branch of its own: it names the default.
+            let default = reference
+                .target()
+                .try_name()
+                .map(|n| n.as_bstr().to_string())
+                .and_then(|n| {
+                    n.strip_prefix(&format!("refs/remotes/{remote}/"))
+                        .map(Into::into)
+                });
+            if let Some(r) = out.remotes.iter_mut().find(|r| r.name == remote) {
+                r.default = default;
+            }
+            continue;
         }
         let Ok(id) = reference.peel_to_id() else {
             continue;
@@ -336,5 +353,75 @@ mod tests {
         );
         assert!(refs.submodules.is_empty());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remote_default_branch_comes_from_its_head_which_clone_sets() {
+        let root = temp("default");
+        let origin = root.join("origin.git");
+        let first = root.join("first");
+        sh(
+            &root,
+            &["init", "-q", "-b", "trunk", first.to_str().unwrap()],
+        );
+        fs::write(
+            first.join("a.txt"),
+            "1
+",
+        )
+        .unwrap();
+        sh(&first, &["add", "."]);
+        sh(&first, &["commit", "-qm", "one"]);
+        sh(&first, &["branch", "dev"]);
+        sh(
+            &root,
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                first.to_str().unwrap(),
+                origin.to_str().unwrap(),
+            ],
+        );
+
+        // A clone knows the default.
+        let cloned = root.join("cloned");
+        sh(
+            &root,
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                cloned.to_str().unwrap(),
+            ],
+        );
+        let refs = refs(&cloned).unwrap();
+        assert_eq!(refs.remotes[0].default.as_deref(), Some("trunk"));
+        let names: Vec<_> = refs.remotes[0]
+            .branches
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect();
+        assert_eq!(names, ["dev", "trunk"], "origin/HEAD is not a branch");
+
+        // A remote added by hand doesn't, until set-head asks the remote.
+        sh(
+            &first,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        sh(&first, &["fetch", "-q", "origin"]);
+        let _ = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&first)
+            .args(["remote", "set-head", "origin", "--delete"])
+            .output();
+        assert_eq!(refs_of(&first), None);
+        sh(&first, &["remote", "set-head", "origin", "--auto"]);
+        assert_eq!(refs_of(&first).as_deref(), Some("trunk"));
+        let _ = fs::remove_dir_all(&root);
+
+        fn refs_of(repo: &Path) -> Option<String> {
+            super::refs(repo).unwrap().remotes[0].default.clone()
+        }
     }
 }

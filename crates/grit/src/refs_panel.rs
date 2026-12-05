@@ -11,7 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -125,6 +125,8 @@ enum Node {
         target: ObjectId,
         remote: String,
         name: String,
+        /// The remote's default branch, where `origin/HEAD` points.
+        default: bool,
     },
     Tag {
         target: ObjectId,
@@ -370,6 +372,7 @@ impl RefsPanel {
                         target: b.target,
                         remote: remote.name.clone(),
                         name: b.name.clone(),
+                        default: remote.default.as_deref() == Some(b.name.as_str()),
                     };
                     (b.name.clone(), node)
                 })
@@ -604,6 +607,19 @@ impl CheckoutRequest {
     }
 }
 
+/// The small "default" tag after the remote's default branch.
+fn default_tag(theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .px(upx(5.))
+        .rounded(upx(4.))
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .child("default")
+}
+
 /// What a double-click on `node` checks out: a branch that is not the
 /// checked-out one, or a remote branch.
 fn checkout_event(node: &Node) -> Option<CheckoutRequest> {
@@ -707,6 +723,8 @@ impl Render for RefsPanel {
                     }
                     _ => None,
                 };
+                let default = matches!(node, Some(Node::RemoteBranch { default: true, .. }))
+                    .then(|| default_tag(theme));
                 let indent = upx(6. + 14. * entry.depth() as f32);
                 // Double-click checks out a branch, or opens a submodule. The
                 // tree selects on the same click, which shows a branch's
@@ -746,7 +764,8 @@ impl Render for RefsPanel {
                                     .when(is_head, |el| el.text_color(theme.blue))
                                     .child(item.label.clone()),
                             )
-                            .children(sync),
+                            .children(sync)
+                            .children(default),
                     )
             })
             .context_menu(move |_ix, entry, menu, _window, cx| {
