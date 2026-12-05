@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.9 (2026-12-05)
+
+- The Website tab's address is a text box: select it to copy the page's address, or type an address and press Enter to go there.
+
 ## 0.7.8 (2026-12-05)
 
 - The Stats tab has a Commits per week chart under the total: each bar is a week's commits, with the AI-assisted ones at the bottom. Hover a bar for its numbers.
