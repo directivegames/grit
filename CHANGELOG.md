@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.4 (2026-12-05)
+
+- Clean up merged branches: the Clean up button in the repo header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; in a fork it starts on `upstream`'s default branch. Every branch starts ticked: untick the ones to keep with a click, or with Up, Down and Enter or Space. A checkbox deletes your local copies too. Branches checked out in a worktree are never listed. The dialog stays open until git is done, and shows git's message if it fails. Drag its corner to make it bigger.
+
 ## 0.7.3 (2026-12-05)
 
 - Coming back to a repo in the list shows its Local changes when it has some, else its Commits, as when it was first opened. Checking out another branch does the same.
