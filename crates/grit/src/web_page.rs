@@ -12,6 +12,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -33,6 +34,9 @@ pub struct WebPage {
     home: Option<String>,
     /// The address shown over the page.
     url: Option<SharedString>,
+    /// The address box, made on first draw as it needs the window. It shows
+    /// `url` unless the user is typing in it.
+    address: Option<(Entity<InputState>, Subscription)>,
     /// A page asked for before the browser started, to open in place of home.
     first_url: Option<String>,
     view: Option<WebView>,
@@ -62,6 +66,7 @@ impl WebPage {
         Self {
             url: home.clone().map(Into::into),
             home,
+            address: None,
             first_url: None,
             view: None,
             _context: None,
@@ -227,14 +232,62 @@ impl WebPage {
         }
     }
 
+    /// Opens what the user typed in the address box.
+    fn go(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(url) = address(text) else {
+            return;
+        };
+        self.open(url, cx);
+        if let Some(view) = &self.view {
+            let _ = view.focus();
+        }
+    }
+
+    /// Makes the address box, and puts `url` in it while the user is not
+    /// typing there.
+    fn sync_address(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if self.address.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Address"));
+            let subscription = cx.subscribe_in(
+                &input,
+                window,
+                |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        let text = input.read(cx).value();
+                        this.go(&text, cx);
+                        // Show where the page went, even if it is the same address.
+                        let url = this.url.clone().unwrap_or_default();
+                        input.update(cx, |input, cx| input.set_value(url, window, cx));
+                    }
+                    // Typing that was not opened is dropped.
+                    InputEvent::Blur => cx.notify(),
+                    _ => {}
+                },
+            );
+            self.address = Some((input, subscription));
+        }
+        let input = self
+            .address
+            .as_ref()
+            .map(|(input, _)| input.clone())
+            .unwrap();
+        let url = self.url.clone().unwrap_or_default();
+        let typing = input.focus_handle(cx).is_focused(window);
+        if !typing && input.read(cx).value() != url {
+            input.update(cx, |input, cx| input.set_value(url, window, cx));
+        }
+        input
+    }
+
     fn open_outside(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(url) = self.url.clone().or(self.home.clone().map(Into::into)) {
             cx.open_url(&url);
         }
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let ready = self.view.is_some();
+        let input = self.home.is_some().then(|| self.sync_address(window, cx));
         let button = |id: &'static str, icon: &'static str, tooltip: &'static str| {
             Button::new(id)
                 .icon(Icon::empty().path(icon))
@@ -273,11 +326,7 @@ impl WebPage {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .px_2()
-                    .truncate()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .children(self.url.clone()),
+                    .children(input.map(|input| Input::new(&input).small())),
             )
             .child(
                 button(
@@ -288,6 +337,19 @@ impl WebPage {
                 .disabled(self.home.is_none())
                 .on_click(cx.listener(Self::open_outside)),
             )
+    }
+}
+
+/// The page to open for what was typed in the address box: as typed when it
+/// has a scheme, else over https.
+fn address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        None
+    } else if text.contains("://") || text.starts_with("about:") {
+        Some(text.to_string())
+    } else {
+        Some(format!("https://{text}"))
     }
 }
 
@@ -309,7 +371,7 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
 }
 
 impl Render for WebPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let message = match (&self.home, &self.error) {
             (None, _) => Some(SharedString::from(
                 "This repo has no remote with a web page.",
@@ -351,7 +413,26 @@ impl Render for WebPage {
         };
         v_flex()
             .size_full()
-            .child(self.render_toolbar(cx))
+            .child(self.render_toolbar(window, cx))
             .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address;
+
+    #[test]
+    fn a_typed_address_without_a_scheme_opens_over_https() {
+        assert_eq!(
+            address("  github.com/me/grit "),
+            Some("https://github.com/me/grit".into())
+        );
+        assert_eq!(
+            address("http://localhost:3000"),
+            Some("http://localhost:3000".into())
+        );
+        assert_eq!(address("about:blank"), Some("about:blank".into()));
+        assert_eq!(address("   "), None);
     }
 }
