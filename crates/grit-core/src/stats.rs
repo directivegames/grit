@@ -206,14 +206,46 @@ pub fn week_start(time: i64) -> i64 {
     (time - MONDAY).div_euclid(WEEK) * WEEK + MONDAY
 }
 
-/// The running totals at the end of one week.
+/// How long one point of the charts covers: a day while the range is short
+/// (under 8 weeks, as for a new repo), else a week.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Step {
+    Day,
+    #[default]
+    Week,
+}
+
+impl Step {
+    pub fn seconds(self) -> i64 {
+        match self {
+            Step::Day => DAY,
+            Step::Week => WEEK,
+        }
+    }
+
+    /// The start of the day (UTC) or week (Monday) holding `time`.
+    pub fn start(self, time: i64) -> i64 {
+        match self {
+            Step::Day => time.div_euclid(DAY) * DAY,
+            Step::Week => week_start(time),
+        }
+    }
+}
+
+/// Ranges shorter than this get a point a day.
+const DAILY_UNDER: i64 = 8 * WEEK;
+
+/// One day or week of the charts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Point {
-    /// The week's Monday, in seconds since 1970.
-    pub week: i64,
-    /// Commits up to the end of that week, from the branch's first commit.
+    /// When the day or week starts, in seconds since 1970.
+    pub start: i64,
+    /// Commits up to its end, from the branch's first commit.
     pub total: usize,
     pub ai: usize,
+    /// Commits made in it.
+    pub commits: usize,
+    pub ai_commits: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,8 +264,10 @@ pub struct Stats {
     /// The same within the range.
     pub in_range: usize,
     pub ai_in_range: usize,
-    /// Running totals, one point per week of the range.
+    /// One point per day or week of the range (see `step`), at least two
+    /// once there is a commit.
     pub points: Vec<Point>,
+    pub step: Step,
     /// Authors with commits in the range, the most commits first.
     pub authors: Vec<Author>,
 }
@@ -274,23 +308,55 @@ pub fn summarize(commits: &[Commit], since: Option<i64>, now: i64) -> Stats {
         .authors
         .sort_by(|a, b| b.commits.cmp(&a.commits).then_with(|| a.name.cmp(&b.name)));
 
-    // Running totals by week. A commit dated in the future (a wrong clock)
-    // counts in the current week.
-    let last_week = week_start(now.max(first));
-    let first_week = week_start(since.map_or(first, |s| s.max(first)).min(now));
+    // A point per day or week. A commit dated in the future (a wrong clock)
+    // counts in the last one.
+    let from = since.map_or(first, |s| s.max(first)).min(now);
+    let step = if now.max(first) - from < DAILY_UNDER {
+        Step::Day
+    } else {
+        Step::Week
+    };
+    stats.step = step;
+    let last = step.start(now.max(first));
     let mut times: Vec<(i64, bool)> = commits.iter().map(|c| (c.time, c.ai)).collect();
     times.sort_unstable();
     let (mut at, mut total, mut ai) = (0, 0, 0);
-    let mut week = first_week;
-    while week <= last_week {
-        let end = week + WEEK;
-        while at < times.len() && (times[at].0 < end || week == last_week) {
+    let mut start = step.start(from);
+    while start <= last {
+        let end = start + step.seconds();
+        let (mut made, mut made_ai) = (0, 0);
+        while at < times.len() && (times[at].0 < end || start == last) {
+            let (time, is_ai) = times[at];
             total += 1;
-            ai += usize::from(times[at].1);
+            ai += usize::from(is_ai);
+            // Earlier commits only add to the running total.
+            if time >= start {
+                made += 1;
+                made_ai += usize::from(is_ai);
+            }
             at += 1;
         }
-        stats.points.push(Point { week, total, ai });
-        week = end;
+        stats.points.push(Point {
+            start,
+            total,
+            ai,
+            commits: made,
+            ai_commits: made_ai,
+        });
+        start = end;
+    }
+    // A line needs two points: start a lone one from where it stood before.
+    if let [only] = stats.points[..] {
+        stats.points.insert(
+            0,
+            Point {
+                start: only.start - step.seconds(),
+                total: only.total - only.commits,
+                ai: only.ai - only.ai_commits,
+                commits: 0,
+                ai_commits: 0,
+            },
+        );
     }
     stats
 }
@@ -320,6 +386,12 @@ pub fn format_day(time: i64) -> String {
     format!("{} {d}, {y}", MONTHS[m as usize - 1])
 }
 
+/// `Dec 5`.
+pub fn format_short_day(time: i64) -> String {
+    let (_, m, d) = date(time);
+    format!("{} {d}", MONTHS[m as usize - 1])
+}
+
 /// `Dec 2026`.
 pub fn format_month(time: i64) -> String {
     let (y, m, _) = date(time);
@@ -343,26 +415,16 @@ mod tests {
         assert!(ai(
             "Fix it\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
         ));
-        assert!(ai("Speed up the tree
-
-- Memoize rows
-
-Made-with: Cursor"));
-        assert!(ai("Fix the toast
-
-Model: Gemini 4 Neon"));
-        assert!(ai("Fix the toast
-
-Model: Cursor Grok 4.7"));
-        assert!(ai("Fix the toast
-
-Model: Composer"));
-        assert!(ai("Fix the toast
-
-Model: GPT-5.6 Sol"));
-        assert!(ai("Fix the store
-
-Claude-Session: https://claude.ai/code/session_01abc"));
+        assert!(ai(
+            "Speed up the tree\n\n- Memoize rows\n\nMade-with: Cursor"
+        ));
+        assert!(ai("Fix the toast\n\nModel: Gemini 4 Neon"));
+        assert!(ai("Fix the toast\n\nModel: Cursor Grok 4.7"));
+        assert!(ai("Fix the toast\n\nModel: Composer"));
+        assert!(ai("Fix the toast\n\nModel: GPT-5.6 Sol"));
+        assert!(ai(
+            "Fix the store\n\nClaude-Session: https://claude.ai/code/session_01abc"
+        ));
         assert!(ai("feat(engine,netlab): send GSS inputs once"));
         assert!(ai("fix(editor)!: drop the old toolbar"));
         assert!(ai("aider: Add the parser"));
@@ -380,21 +442,15 @@ Claude-Session: https://claude.ai/code/session_01abc"));
             "x@users.noreply.github.com"
         ));
         assert!(!ai("Move the cursor with the arrow keys"));
-        assert!(!ai("Fix it
-
-Made-with: love"));
-        assert!(!ai("Fix it
-
-Model: the new shadow pass"));
+        assert!(!ai("Fix it\n\nMade-with: love"));
+        assert!(!ai("Fix it\n\nModel: the new shadow pass"));
         assert!(!ai("cursor-blink: stop on focus loss"));
         // A type with no scope, an empty scope, or brackets later on.
         assert!(!ai("fix: keep the toolbar"));
         assert!(!ai("fix(): keep the toolbar"));
         assert!(!ai("Fix the toolbar (editor): keep it"));
         assert!(!ai("Merge branch 'fix(editor)' into develop"));
-        assert!(!ai("Fix it
-
-See the cursor-style docs: they changed"));
+        assert!(!ai("Fix it\n\nSee the cursor-style docs: they changed"));
     }
 
     #[test]
@@ -404,6 +460,7 @@ See the cursor-style docs: they changed"));
         assert_eq!(date(1_796_467_111), (2026, 12, 5));
         assert_eq!(format_day(1_796_467_111), "Dec 5, 2026");
         assert_eq!(format_month(1_796_467_111), "Dec 2026");
+        assert_eq!(format_short_day(1_796_467_111), "Dec 5");
         // Weeks start on Monday: 2026-12-05 is a Saturday, after Monday the 30th.
         assert_eq!(date(week_start(1_796_467_111)), (2026, 11, 30));
         assert_eq!(
@@ -421,10 +478,20 @@ See the cursor-style docs: they changed"));
         }
     }
 
+    fn point(start: i64, total: usize, ai: usize, commits: usize, ai_commits: usize) -> Point {
+        Point {
+            start,
+            total,
+            ai,
+            commits,
+            ai_commits,
+        }
+    }
+
     #[test]
-    fn running_totals_count_from_the_first_commit_even_in_a_short_range() {
+    fn a_short_range_has_a_point_a_day_with_totals_from_the_first_commit() {
         let monday = week_start(1_796_467_111);
-        let now = monday + 2 * DAY;
+        let now = monday + 2 * DAY + 3600;
         // Newest first, as `read` gives them.
         let commits = vec![
             commit(now - DAY, "sam@x", true),
@@ -434,32 +501,32 @@ See the cursor-style docs: they changed"));
         ];
         let all = summarize(&commits, None, now);
         assert_eq!((all.total, all.ai, all.in_range), (4, 2, 4));
-        assert_eq!(all.points.first().unwrap().total, 1);
-        let last = all.points.last().unwrap();
-        assert_eq!((last.week, last.total, last.ai), (monday, 4, 2));
-        // Totals never go down.
-        assert!(all.points.windows(2).all(|w| w[0].total <= w[1].total));
-
-        let week = summarize(&commits, Some(monday - 2 * DAY), now);
-        assert_eq!((week.total, week.in_range, week.ai_in_range), (4, 2, 1));
+        assert_eq!(all.step, Step::Day);
+        assert_eq!(all.points.len(), 33);
+        assert_eq!(all.points[0], point(monday - 30 * DAY, 1, 0, 1, 0));
         assert_eq!(
-            week.points,
+            *all.points.last().unwrap(),
+            point(monday + 2 * DAY, 4, 2, 0, 0)
+        );
+        // Totals never go down, and the days add up to the commits.
+        assert!(all.points.windows(2).all(|w| w[0].total <= w[1].total));
+        assert_eq!(all.points.iter().map(|p| p.commits).sum::<usize>(), 4);
+
+        let days = summarize(&commits, Some(monday - 2 * DAY), now);
+        assert_eq!((days.total, days.in_range, days.ai_in_range), (4, 2, 1));
+        assert_eq!(
+            days.points,
             [
-                Point {
-                    week: monday - WEEK,
-                    total: 3,
-                    ai: 1
-                },
-                Point {
-                    week: monday,
-                    total: 4,
-                    ai: 2
-                },
+                point(monday - 2 * DAY, 2, 1, 0, 0),
+                point(monday - DAY, 3, 1, 1, 0),
+                point(monday, 3, 1, 0, 0),
+                point(monday + DAY, 4, 2, 1, 1),
+                point(monday + 2 * DAY, 4, 2, 0, 0),
             ]
         );
         // One author, under two spellings of the email, named as in the newest commit.
         assert_eq!(
-            week.authors,
+            days.authors,
             [Author {
                 name: "sam".into(),
                 commits: 2,
@@ -468,6 +535,41 @@ See the cursor-style docs: they changed"));
         );
         assert_eq!(all.authors[0].commits, 2);
         assert_eq!(summarize(&[], None, now), Stats::default());
+    }
+
+    #[test]
+    fn a_long_range_has_a_point_a_week() {
+        let monday = week_start(1_796_467_111);
+        let now = monday + 3 * DAY;
+        let commits = vec![
+            commit(monday + DAY, "sam@x", true),
+            commit(monday - WEEK + DAY, "sam@x", false),
+            commit(monday - WEEK, "sam@x", true),
+            commit(monday - 20 * WEEK, "sam@x", false),
+        ];
+        let stats = summarize(&commits, None, now);
+        assert_eq!(stats.step, Step::Week);
+        assert_eq!(stats.points.len(), 21);
+        let [.., before, last] = stats.points[..] else {
+            panic!("too few points");
+        };
+        assert_eq!(before, point(monday - WEEK, 3, 1, 2, 1));
+        assert_eq!(last, point(monday, 4, 2, 1, 1));
+    }
+
+    #[test]
+    fn a_repo_one_day_old_still_draws_a_line() {
+        let now = 1_796_467_111;
+        let commits = vec![
+            commit(now - 60, "sam@x", true),
+            commit(now - 3600, "sam@x", false),
+        ];
+        let stats = summarize(&commits, None, now);
+        let today = Step::Day.start(now);
+        assert_eq!(
+            stats.points,
+            [point(today - DAY, 0, 0, 0, 0), point(today, 2, 1, 2, 1)]
+        );
     }
 
     #[test]
