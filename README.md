@@ -78,10 +78,11 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 
 ![The menu for a branch in the refs tree](docs/images/branches.png)
 
-### Files, website and terminal
+### Files, website, stats and terminal
 
 - **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
-- **Website:** the fourth tab shows the repo's page on its remote's website (GitHub, GitLab and others) in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Links that would open a new window open in the tab. Sign-ins stay in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has; grit draws nothing over the page, so the page hides while a dialog is open.
+- **Website:** the fourth tab shows the repo's page on its remote's website (GitHub, GitLab and others) in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Links that would open a new window open in the tab. The page gets the keys when you click it. Sign-ins stay in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has; grit draws nothing over the page, so the page hides while a dialog is open.
+- **Stats:** the fifth tab charts the running total of commits on the checked-out branch, with the AI-assisted ones beside them, and lists the authors by commits. AI-assisted means a `Co-authored-by`, `Made-with` or `Model` line naming an AI tool or model (Claude, Copilot, Cursor, Gemini, Grok, GPT and others), a line such as `Claude-Session:` whose name is an AI tool, a summary in the form `type(scope): text` such as `fix(editor): keep the toolbar`, a "Generated with Claude Code" line, or an aider or AI bot author. Pick 3 months, 6 months, 1 year or All; hover the chart for a week's numbers. Authors are merged through `.mailmap`.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 
 ![The Files tab with the work folder as a tree, changed files marked, and a file's text beside it; the remote's default branch has a default tag in the refs](docs/images/files.png)
@@ -108,7 +109,8 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+F | Search the commits when the commit list or a commit has the focus; else filter the refs, or the repo list when it has the focus |
 | Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes, Commits or Files. In a text box they move by word |
 | Ctrl+Tab | Back to the repo you had open before |
-| Ctrl+1 to Ctrl+4 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits, Files or Website tab otherwise (Ctrl+3 and Ctrl+4 are always Files and Website) |
+| Ctrl+1 to Ctrl+5 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits, Files, Website or Stats tab otherwise (Ctrl+3 to Ctrl+5 are always the repo's) |
+| Tab, Shift+Tab | The next or previous tab of the repo, going round at the ends. Text boxes and the terminal keep Tab |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Shift+Up, Shift+Down | Make the picked range of files or commits longer or shorter |
 | Enter | Stage or unstage the picked files |

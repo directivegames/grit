@@ -146,7 +146,7 @@ pub struct GritApp {
     _subscriptions: Vec<Subscription>,
 }
 
-actions!(grit, [NextPanel, PreviousPanel]);
+actions!(grit, [NextPanel, PreviousPanel, NextPage, PreviousPage]);
 
 /// Ctrl+Left and Ctrl+Right (⌘ on macOS) move between the panels. They
 /// are key bindings rather than key listeners, so that a text box's own
@@ -156,6 +156,10 @@ actions!(grit, [NextPanel, PreviousPanel]);
 /// Ctrl+Up and Ctrl+Down move in the repo list and the refs tree as Up and
 /// Down do, so Ctrl can stay held after moving to one. The other lists
 /// read the arrow keys whatever modifiers are held.
+///
+/// Tab and Shift+Tab go to the next or previous tab of the repo (Local
+/// changes, Commits, Files, Website, Stats). Text boxes bind Tab
+/// themselves, so theirs comes first; the shell and popovers keep it.
 pub fn bind_keys(cx: &mut App) {
     use gpui_kit::base::actions::{SelectDown, SelectUp};
     // GPUI's key bindings do not take `secondary-`.
@@ -168,10 +172,15 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(right, NextPanel, context),
         KeyBinding::new(left, PreviousPanel, context),
+        KeyBinding::new("tab", NextPage, Some(PAGE_KEYS)),
+        KeyBinding::new("shift-tab", PreviousPage, Some(PAGE_KEYS)),
         KeyBinding::new(up, SelectUp, Some("Tree")),
         KeyBinding::new(down, SelectDown, Some("Tree")),
     ]);
 }
+
+/// Where Tab and Shift+Tab switch the repo's tabs.
+const PAGE_KEYS: &str = "GritApp && !Terminal && !Input && !Popover && !PopoverContent";
 
 /// Whether Space hides and shows the repo list. Off for now: Ctrl+Left and
 /// Ctrl+Right move between the panels instead. With it off, the list always shows, even if
@@ -895,6 +904,18 @@ impl GritApp {
     /// Ctrl+Shift with a letter, which neither text boxes nor shells use;
     /// plain Ctrl keys that a shell uses go to the terminal when it has the
     /// keys.
+    /// Shows the open repo's next tab, or the one before with `back`.
+    fn next_page(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self
+            .selected
+            .as_ref()
+            .and_then(|p| self.views.get(p))
+            .cloned();
+        if let Some(view) = view {
+            view.update(cx, |view, cx| view.next_page(back, window, cx));
+        }
+    }
+
     fn on_app_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         let m = &keys.modifiers;
@@ -977,6 +998,7 @@ impl GritApp {
             "2" => Some(Page::Commits),
             "3" => Some(Page::Files),
             "4" => Some(Page::Web),
+            "5" => Some(Page::Stats),
             _ => None,
         };
         if let Some(page) = page {
@@ -2283,6 +2305,12 @@ impl Render for GritApp {
             .on_action(cx.listener(|this, _: &PreviousPanel, window, cx| {
                 this.on_panel_key(true, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &NextPage, window, cx| this.next_page(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &PreviousPage, window, cx| this.next_page(true, window, cx)),
+            )
             .capture_key_down(cx.listener(Self::on_app_key))
             .on_key_down(cx.listener(Self::on_space))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {

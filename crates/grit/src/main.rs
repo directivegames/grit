@@ -23,6 +23,7 @@ mod refs_panel;
 mod repo_view;
 mod shortcuts;
 mod skin;
+mod stats_panel;
 mod terminal_view;
 mod theme_picker;
 mod updater;

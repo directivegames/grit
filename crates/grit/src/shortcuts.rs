@@ -35,9 +35,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Ctrl+Tab", "Back to the repo open before"),
             (
-                "Ctrl+1 to Ctrl+4",
-                "Repos or Pinned; Local changes, Commits, Files or Website",
+                "Ctrl+1 to Ctrl+5",
+                "Repos or Pinned; Local changes, Commits, Files, Website or Stats",
             ),
+            ("Tab, Shift+Tab", "The repo's next or previous tab"),
             (
                 "Arrows, Page Up/Down, Home, End",
                 "Move through the list you clicked last",

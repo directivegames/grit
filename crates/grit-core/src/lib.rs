@@ -21,6 +21,7 @@ pub mod search;
 pub mod settings;
 pub mod skin;
 pub mod stash;
+pub mod stats;
 pub mod status;
 pub mod submodule;
 pub mod update;

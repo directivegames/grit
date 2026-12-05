@@ -50,6 +50,7 @@ use crate::files_panel::{FilesEvent, FilesPanel};
 use crate::form::{Form, open_form};
 use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
+use crate::stats_panel::StatsPanel;
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::web_page::WebPage;
 use grit_core::ci::Row;
@@ -85,6 +86,27 @@ pub enum Page {
     Files,
     /// The remote's web page, in a browser inside grit.
     Web,
+    /// Commits over time and per author.
+    Stats,
+}
+
+impl Page {
+    /// The tabs in the order they show.
+    const ALL: [Page; 5] = [
+        Page::Local,
+        Page::Commits,
+        Page::Files,
+        Page::Web,
+        Page::Stats,
+    ];
+
+    /// The tab after this one, or before it with `back`, going round at
+    /// the ends.
+    fn next(self, back: bool) -> Page {
+        let at = Page::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        let n = Page::ALL.len();
+        Page::ALL[if back { (at + n - 1) % n } else { (at + 1) % n }]
+    }
 }
 
 /// The branch picker's names for every branch and for the checked-out one.
@@ -342,6 +364,8 @@ pub struct RepoView {
     web: Option<Entity<WebPage>>,
     /// This repo is the one on show in the window.
     on_show: bool,
+    /// The Stats tab, made the first time it is shown.
+    stats: Option<Entity<StatsPanel>>,
     /// The CI status of every work folder; this view shows its own.
     ci: Entity<Ci>,
     /// The list of checks under the CI button is open.
@@ -352,6 +376,9 @@ pub struct RepoView {
     ci_skipped_open: bool,
     /// The list of checks has the keys while it is open.
     ci_focus: FocusHandle,
+    /// The keys on the Website and Stats tabs, so Tab and the window's
+    /// shortcuts reach grit there.
+    page_focus: FocusHandle,
     /// The row of the list the keys are on, as an index into
     /// `Status::rows`.
     ci_cursor: Option<usize>,
@@ -434,6 +461,7 @@ impl RepoView {
             ci_unfolded: Default::default(),
             ci_skipped_open: false,
             ci_focus: cx.focus_handle(),
+            page_focus: cx.focus_handle(),
             ci_cursor: None,
             ci_scroll: ScrollHandle::new(),
             ci_checked: None,
@@ -483,6 +511,7 @@ impl RepoView {
             _web_task: web_task,
             web: None,
             on_show: true,
+            stats: None,
             _subscriptions: vec![ci_seen],
             file_history: None,
             search_box: None,
@@ -512,6 +541,7 @@ impl RepoView {
     /// when a branch, tag or HEAD moved.
     pub fn catch_up(&mut self, cx: &mut Context<Self>) {
         self.check_ci(false, cx);
+        self.sync_stats(cx);
         if self.busy {
             return; // The write running now reloads everything when it ends.
         }
@@ -1024,6 +1054,7 @@ impl RepoView {
                     this.pushed_at = Some(Instant::now());
                 }
                 this.check_ci(true, cx);
+                this.sync_stats(cx);
                 then(this, cx);
             });
         }));
@@ -2303,6 +2334,12 @@ impl RepoView {
     }
 
     /// Shows the local changes or the history, and gives its list the keys.
+    /// Shows the next tab, or the one before with `back`, for Tab and
+    /// Shift+Tab.
+    pub fn next_page(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_page(self.page.next(back), window, cx);
+    }
+
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.page_settled = true;
@@ -2321,10 +2358,26 @@ impl RepoView {
                     window.focus(&handle, cx);
                 }
             }
-            Page::Web => window.focus(&self.focus, cx),
+            Page::Web | Page::Stats => window.focus(&self.page_focus, cx),
         }
         self.sync_web(cx);
+        self.sync_stats(cx);
         cx.notify();
+    }
+
+    /// Makes the Stats tab the first time it shows, and has it read the
+    /// history again if the branch moved. Only while it is on show: the
+    /// history is not read for a tab nobody looks at.
+    fn sync_stats(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Stats {
+            return;
+        }
+        let path = self.path.clone();
+        let stats = self
+            .stats
+            .get_or_insert_with(|| cx.new(|_| StatsPanel::new(path)))
+            .clone();
+        stats.update(cx, |stats, cx| stats.refresh(cx));
     }
 
     /// Tells the view whether this repo is the one on show, so the browser
@@ -2569,6 +2622,7 @@ impl RepoView {
             Page::Commits => 1,
             Page::Files => 2,
             Page::Web => 3,
+            Page::Stats => 4,
         };
         let view = cx.entity().downgrade();
         crate::page_tabs::bar("repo-tabs", selected)
@@ -2592,12 +2646,18 @@ impl RepoView {
                 "Website",
                 selected == 3,
             ))
+            .child(crate::page_tabs::tab(
+                "icons/chart-line.svg",
+                "Stats",
+                selected == 4,
+            ))
             .on_click(move |ix, window, cx| {
                 let page = match *ix {
                     0 => Page::Local,
                     1 => Page::Commits,
                     2 => Page::Files,
-                    _ => Page::Web,
+                    3 => Page::Web,
+                    _ => Page::Stats,
                 };
                 let _ = view.update(cx, |this, cx| this.show_page(page, window, cx));
             })
@@ -3970,10 +4030,16 @@ impl Render for RepoView {
                     .into_any_element()
             }
             Page::Files => self.render_files_page(cx),
-            Page::Web => self
-                .web
-                .clone()
-                .map_or_else(|| div().into_any_element(), |web| web.into_any_element()),
+            Page::Web => div()
+                .size_full()
+                .track_focus(&self.page_focus)
+                .children(self.web.clone())
+                .into_any_element(),
+            Page::Stats => div()
+                .size_full()
+                .track_focus(&self.page_focus)
+                .children(self.stats.clone())
+                .into_any_element(),
         };
         let tabs = v_flex()
             .size_full()
@@ -4203,4 +4269,17 @@ fn ci_list(
                     .child(format!("and {more} more")),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Page;
+
+    #[test]
+    fn tab_goes_round_the_pages_both_ways() {
+        assert_eq!(Page::Local.next(false), Page::Commits);
+        assert_eq!(Page::Stats.next(false), Page::Local);
+        assert_eq!(Page::Local.next(true), Page::Stats);
+        assert_eq!(Page::Files.next(true), Page::Commits);
+    }
 }

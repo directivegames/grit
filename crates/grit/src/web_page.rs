@@ -170,6 +170,9 @@ impl WebPage {
         let built = WebViewBuilder::new_with_web_context(&mut context)
             .with_url(home)
             .with_bounds(rect(bounds))
+            // The page gets the keys when clicked, so Tab still switches
+            // the repo's tabs after opening this one.
+            .with_focused(false)
             .with_on_page_load_handler(move |event, _| {
                 if matches!(event, PageLoadEvent::Finished) {
                     let _ = moved.unbounded_send(Event::Moved);
