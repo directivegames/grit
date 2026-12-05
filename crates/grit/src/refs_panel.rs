@@ -75,6 +75,8 @@ pub enum RefsEvent {
         name: String,
     },
     FetchRemote(String),
+    /// Open Clean up merged branches on this remote.
+    CleanUpRemote(String),
     /// Rename a remote or change its URL.
     EditRemote {
         name: String,
@@ -798,6 +800,10 @@ impl Render for RefsPanel {
                         menu.item(item(
                             format!("Fetch {name}"),
                             with(name, RefsEvent::FetchRemote),
+                        ))
+                        .item(item(
+                            "Clean up merged branches…".into(),
+                            with(name, RefsEvent::CleanUpRemote),
                         ))
                         .separator()
                         .item(item(

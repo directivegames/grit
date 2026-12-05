@@ -5,10 +5,16 @@ use std::borrow::Cow;
 use gpui_kit::{AssetSource, SharedString};
 
 /// Icons grit draws itself, at the paths GPUI loads them by.
-const OWN: &[(&str, &[u8])] = &[(
-    "icons/folder-solid.svg",
-    include_bytes!("../assets/icons/folder-solid.svg"),
-)];
+const OWN: &[(&str, &[u8])] = &[
+    (
+        "icons/folder-solid.svg",
+        include_bytes!("../assets/icons/folder-solid.svg"),
+    ),
+    (
+        "icons/resize-corner.svg",
+        include_bytes!("../assets/icons/resize-corner.svg"),
+    ),
+];
 
 pub struct Assets;
 

@@ -37,9 +37,10 @@ use grit_core::pick::Picks;
 use grit_core::repo::{self, CommitRow, CopyText, RefKind, Scope};
 use grit_core::search::{self, Query};
 use grit_core::watch::{self, GitWatcher, WorkWatcher};
-use grit_core::{branch, remote, stash, submodule};
+use grit_core::{branch, cleanup, remote, stash, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
+use crate::cleanup_dialog;
 use crate::commit_panel::{CommitPanel, CommitPanelEvent};
 use crate::confirm::{Question, confirm};
 use crate::diff_view::{selection_color, tint_header};
@@ -1163,6 +1164,7 @@ impl RepoView {
                     true
                 });
             }
+            RefsEvent::CleanUpRemote(name) => self.open_cleanup(Some(name.clone()), window, cx),
             RefsEvent::FetchRemote(name) => {
                 let name = name.clone();
                 let done = format!("Fetched {name}");
@@ -1510,6 +1512,61 @@ impl RepoView {
         });
     }
 
+    /// Opens Clean up merged branches, on `remote` or else the remote of the
+    /// checked-out branch, and deletes what the user picks there.
+    fn open_cleanup(
+        &mut self,
+        remote: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(refs) = self.refs.as_ref().and_then(|r| r.read(cx).refs().cloned()) else {
+            return;
+        };
+        if refs.remotes.is_empty() {
+            return;
+        }
+        let view = cx.entity().downgrade();
+        cleanup_dialog::open_cleanup(
+            self.path.clone(),
+            &refs,
+            remote,
+            window,
+            cx,
+            move |remote, names, locals, finished, cx| {
+                let done = match (names.len(), locals.len()) {
+                    (1, 0) => format!("Deleted {} from {remote}", names[0]),
+                    (n, 0) => format!("Deleted {n} branches from {remote}"),
+                    (n, l) => format!(
+                        "Deleted {n} branch{} from {remote} and {l} here",
+                        if n == 1 { "" } else { "es" }
+                    ),
+                };
+                view.update(cx, |this, cx| {
+                    if this.busy {
+                        return false;
+                    }
+                    this.run_git_then(
+                        None,
+                        done.into(),
+                        cx,
+                        move |path| cleanup::delete(path, &remote, &names, &locals),
+                        move |this, cx| {
+                            let error = this
+                                .notice
+                                .as_ref()
+                                .filter(|(_, is_error)| *is_error)
+                                .map(|(text, _)| text.to_string());
+                            finished(error, cx);
+                        },
+                    );
+                    true
+                })
+                .unwrap_or(false)
+            },
+        );
+    }
+
     /// Asks, then checks out a local branch, or a remote one (`remote` is
     /// its remote) as a local branch that tracks it.
     fn confirm_checkout(
@@ -1829,6 +1886,11 @@ impl RepoView {
     /// badges on their buttons, then the folder and the remote's website.
     fn render_actions(&self, ahead: usize, behind: usize, cx: &mut Context<Self>) -> Div {
         let busy = self.busy;
+        let has_remotes = self
+            .refs
+            .as_ref()
+            .and_then(|r| r.read(cx).refs())
+            .is_some_and(|refs| !refs.remotes.is_empty());
         let (badge_bg, badge_fg) = {
             let theme = cx.theme();
             (theme.primary, theme.primary_foreground)
@@ -1907,6 +1969,17 @@ impl RepoView {
                 ahead,
                 RemoteOp::Push,
             ))
+            .child(
+                Button::new("clean-up")
+                    .label("Clean up")
+                    .icon(Icon::empty().path("icons/broom.svg"))
+                    .ghost()
+                    .tooltip("Delete the remote's branches that are already merged")
+                    .disabled(busy || !has_remotes)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_cleanup(None, window, cx)),
+                    ),
+            )
             .child(
                 Button::new("open-folder")
                     .icon(Icon::empty().path("icons/folder-open.svg"))
