@@ -4206,7 +4206,7 @@ dependencies = [
 
 [[package]]
 name = "grit"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4220,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "grit-core"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -9816,7 +9816,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.7.2"
+version = "0.7.3"
 
 [[package]]
 name = "xxhash-rust"

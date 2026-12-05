@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.3 (2026-12-05)
+
+- Coming back to a repo in the list shows its Local changes when it has some, else its Commits, as when it was first opened. Checking out another branch does the same.
+- Clicking the checked-out branch in the refs keeps Local changes in view while there are any. Other branches show their commits as before.
+- Double-clicking a branch that another worktree has checked out opens that worktree, instead of asking to check it out here.
+
 ## 0.7.2 (2026-12-04)
 
 - Stashes: Stash all, over the Unstaged list, stashes your local changes. To stash only some files, pick them, right-click and choose Stash; the other changes stay. The Stash button left the repo header.
