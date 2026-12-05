@@ -1207,7 +1207,7 @@ impl GritApp {
         if self.selected.as_ref() != Some(&path) || !self.views.contains_key(&path) {
             match self.views.get(&path) {
                 // Back to a repo opened before: its view is ready, its status may be old.
-                Some(view) => view.update(cx, |view, cx| view.catch_up(cx)),
+                Some(view) => view.update(cx, |view, cx| view.reopen(cx)),
                 None => {
                     let view = cx.new(|cx| {
                         let mut view = RepoView::new(path.clone(), branch, cx);

@@ -28,6 +28,8 @@ use grit_core::submodule;
 pub enum RefsEvent {
     /// Show a commit.
     Show(ObjectId),
+    /// Show the commit of the checked-out branch, which was clicked.
+    ShowHead(ObjectId),
     /// Check out a local branch, or a remote one (`remote` is its remote).
     Checkout {
         remote: Option<String>,
@@ -207,8 +209,14 @@ impl RefsPanel {
                     return;
                 }
                 this.shown = id.clone();
-                if let Some(target) = id.and_then(|id| this.nodes.get(&id)?.target()) {
-                    cx.emit(RefsEvent::Show(target));
+                let node = id.and_then(|id| this.nodes.get(&id));
+                if let Some(target) = node.and_then(Node::target) {
+                    let head = matches!(node, Some(Node::Branch { head: true, .. }));
+                    cx.emit(if head {
+                        RefsEvent::ShowHead(target)
+                    } else {
+                        RefsEvent::Show(target)
+                    });
                 }
             }),
         ];

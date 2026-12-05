@@ -295,9 +295,13 @@ pub struct RepoView {
     frames: [FocusHandle; 2],
     panel: Entity<CommitPanel>,
     page: Page,
-    /// The tab was picked, by the user or by the first status read: the
-    /// status no longer chooses it.
+    /// The tab was picked, by the user or by a status read: the status no
+    /// longer chooses it. Coming back to the repo or a branch change make the
+    /// next status read choose again.
     page_settled: bool,
+    /// The branch the last status read saw (`Some(None)` when detached), to
+    /// notice a checkout made anywhere.
+    seen_branch: Option<Option<String>>,
     /// Made on first draw, because their text boxes need the window.
     changes: Option<Entity<ChangesPanel>>,
     refs: Option<Entity<RefsPanel>>,
@@ -411,6 +415,7 @@ impl RepoView {
             scroll: UniformListScrollHandle::new(),
             page: Page::Commits,
             page_settled: false,
+            seen_branch: None,
             changes: None,
             files: None,
             refs: None,
@@ -629,7 +634,15 @@ impl RepoView {
                     let status = changes.read(cx).status();
                     let submodules = status.map(|s| s.submodules.clone()).unwrap_or_default();
                     // A repo opens on its local changes when it has some, and
-                    // on its history when it has none.
+                    // on its history when it has none: when it is opened or
+                    // opened again, and when another branch is checked out.
+                    if let Some(status) = status {
+                        let branch = Some(status.branch.clone());
+                        if this.seen_branch.is_some() && this.seen_branch != branch {
+                            this.page_settled = false;
+                        }
+                        this.seen_branch = branch;
+                    }
                     if !this.page_settled && status.is_some() {
                         this.page_settled = true;
                         this.page = if changes.read(cx).change_count() > 0 {
@@ -796,6 +809,31 @@ impl RepoView {
         cx.notify();
     }
 
+    /// The checked-out branch was clicked in the refs. With local changes
+    /// they stay in view, as they are that branch's next commit; its commit
+    /// is picked in the list for when Commits opens. Without, as [`Self::jump`].
+    fn jump_to_head(&mut self, id: ObjectId, cx: &mut Context<Self>) {
+        let changed = self
+            .changes
+            .as_ref()
+            .is_some_and(|c| c.read(cx).change_count() > 0);
+        if !changed {
+            self.jump(id, cx);
+            return;
+        }
+        self.page = Page::Local;
+        self.page_settled = true;
+        self.file_history = None;
+        self.pending_jump = None;
+        // Still loading: the list picks the checked-out commit itself when it
+        // comes, without changing the tab.
+        if let Some(ix) = self.commits.iter().position(|row| row.id == id) {
+            self.select_row(ix, cx);
+            self.reveal(ix, ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
     /// Shows commit `id`: selects its row when it is in the list, else shows
     /// it in the pane alone (a stash is not on any branch).
     fn jump(&mut self, id: ObjectId, cx: &mut Context<Self>) {
@@ -945,6 +983,7 @@ impl RepoView {
         let view = cx.entity().downgrade();
         match event {
             RefsEvent::Show(id) => self.jump(*id, cx),
+            RefsEvent::ShowHead(id) => self.jump_to_head(*id, cx),
             RefsEvent::OpenSubmodule(name) => {
                 cx.emit(RepoViewEvent::Open(submodule::folder_of(&self.path, name)));
             }
@@ -1238,44 +1277,27 @@ impl RepoView {
                     },
                 );
             }
+            // A branch checked out in another work folder: open that folder,
+            // as git will not check it out here too.
+            RefsEvent::Checkout {
+                remote: None,
+                branch,
+            } => {
+                let (path, name) = (self.path.clone(), branch.clone());
+                let task =
+                    cx.background_spawn(async move { repo::worktree_with_branch(&path, &name) });
+                let branch = branch.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let found = task.await.ok().flatten();
+                    let _ = this.update_in(cx, |this, window, cx| match found {
+                        Some(folder) => cx.emit(RepoViewEvent::Open(folder)),
+                        None => this.confirm_checkout(None, branch, window, cx),
+                    });
+                })
+                .detach();
+            }
             RefsEvent::Checkout { remote, branch } => {
-                let (title, body) = match remote {
-                    None => (
-                        format!("Check out {branch}?"),
-                        format!(
-                            "Switches this work folder to {branch}. Git stops if uncommitted changes would be overwritten."
-                        ),
-                    ),
-                    Some(remote) => (
-                        format!("Check out {remote}/{branch}?"),
-                        format!(
-                            "Switches this work folder to the local branch {branch}, made to track {remote}/{branch} if there is none yet. Git stops if uncommitted changes would be overwritten."
-                        ),
-                    ),
-                };
-                let (remote, branch) = (remote.clone(), branch.clone());
-                confirm(
-                    Question {
-                        title: title.into(),
-                        body: body.into(),
-                        ok: "Check out".into(),
-                        danger: false,
-                    },
-                    window,
-                    cx,
-                    move |_, cx| {
-                        let (remote, name) = (remote.clone(), branch.clone());
-                        let done = format!("Checked out {name}");
-                        let _ = view.update(cx, |this, cx| {
-                            this.run_git(None, done.into(), cx, move |path| match &remote {
-                                Some(remote) => {
-                                    branch::checkout_remote(path, remote, &name).map(drop)
-                                }
-                                None => branch::checkout(path, &name),
-                            })
-                        });
-                    },
-                );
+                self.confirm_checkout(remote.clone(), branch.clone(), window, cx)
             }
             RefsEvent::Merge(name) => {
                 let head = self
@@ -1486,6 +1508,52 @@ impl RepoView {
             });
             true
         });
+    }
+
+    /// Asks, then checks out a local branch, or a remote one (`remote` is
+    /// its remote) as a local branch that tracks it.
+    fn confirm_checkout(
+        &mut self,
+        remote: Option<String>,
+        branch: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        let (title, body) = match &remote {
+            None => (
+                format!("Check out {branch}?"),
+                format!(
+                    "Switches this work folder to {branch}. Git stops if uncommitted changes would be overwritten."
+                ),
+            ),
+            Some(remote) => (
+                format!("Check out {remote}/{branch}?"),
+                format!(
+                    "Switches this work folder to the local branch {branch}, made to track {remote}/{branch} if there is none yet. Git stops if uncommitted changes would be overwritten."
+                ),
+            ),
+        };
+        confirm(
+            Question {
+                title: title.into(),
+                body: body.into(),
+                ok: "Check out".into(),
+                danger: false,
+            },
+            window,
+            cx,
+            move |_, cx| {
+                let (remote, name) = (remote.clone(), branch.clone());
+                let done = format!("Checked out {name}");
+                let _ = view.update(cx, |this, cx| {
+                    this.run_git(None, done.into(), cx, move |path| match &remote {
+                        Some(remote) => branch::checkout_remote(path, remote, &name).map(drop),
+                        None => branch::checkout(path, &name),
+                    })
+                });
+            },
+        );
     }
 
     /// Asks for a stash message, then stashes only `paths`, which the user
@@ -2077,6 +2145,13 @@ impl RepoView {
 
     /// The tab to show before the status is read: a guess from the window's
     /// own check for changes. The first status read settles it.
+    /// The repo is opened again: catch up with git, and let the status read
+    /// that starts pick the tab, as when it was first opened.
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        self.page_settled = false;
+        self.catch_up(cx);
+    }
+
     pub fn start_on(&mut self, page: Page) {
         self.page = page;
     }

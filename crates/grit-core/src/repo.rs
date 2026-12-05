@@ -54,6 +54,31 @@ pub fn worktrees(main: &Path) -> Result<Vec<Worktree>> {
     Ok(list)
 }
 
+/// The work folder other than `here` that has `branch` checked out: the main
+/// one or a linked worktree of the same repo. git will not check a branch out
+/// in two folders, so double-clicking it opens that folder instead.
+pub fn worktree_with_branch(here: &Path, branch: &str) -> Result<Option<PathBuf>> {
+    let repo = gix::open(here).with_context(|| format!("cannot open {}", here.display()))?;
+    let common = gix::open(repo.common_dir())
+        .with_context(|| format!("cannot open {}", repo.common_dir().display()))?;
+    let Some(main) = common.workdir() else {
+        return Ok(None);
+    };
+    let here = crate::scan::normalize(here);
+    let same = |a: &Path, b: &Path| {
+        if cfg!(windows) {
+            a.to_string_lossy()
+                .eq_ignore_ascii_case(&b.to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    Ok(worktrees(&crate::scan::normalize(main))?
+        .into_iter()
+        .find(|w| !w.missing && w.branch.as_deref() == Some(branch) && !same(&w.path, &here))
+        .map(|w| w.path))
+}
+
 fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -368,6 +393,40 @@ mod tests {
             copy_text(repo, &ids[1..], CopyText::HashesAndMessages).unwrap(),
             format!("{first}\nFirst")
         );
+    }
+
+    #[test]
+    fn worktree_with_branch_finds_the_other_folder_that_has_it_checked_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = crate::scan::normalize(&tmp.path().join("main"));
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(&main, &["config", "user.name", "Grit Test"]);
+        git(&main, &["config", "user.email", "grit@example.com"]);
+        git(&main, &["config", "commit.gpgsign", "false"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        git(&main, &["branch", "free"]);
+        let linked = tmp.path().join("linked");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let linked = crate::scan::normalize(&linked);
+
+        let find = |here: &Path, branch: &str| worktree_with_branch(here, branch).unwrap();
+        assert_eq!(find(&main, "feature"), Some(linked.clone()));
+        assert_eq!(find(&linked, "main"), Some(main.clone()));
+        // Checked out nowhere, or only right here.
+        assert_eq!(find(&main, "free"), None);
+        assert_eq!(find(&main, "main"), None);
+        assert_eq!(find(&linked, "feature"), None);
     }
 
     fn summaries(repo: &Path, scope: &Scope) -> (Scope, Vec<String>) {
