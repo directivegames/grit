@@ -6,6 +6,18 @@ A fast desktop git client for people who work in many repos and worktrees at onc
 
 ![grit showing a repo's commit graph, with the repo list on the left and a commit's diff below](docs/images/history.png)
 
+## Highlights
+
+- **Every repo in one window.** Repos, worktrees and submodules sit in one list, each marked when it has local changes or commits to pull and push. grit fetches them all in the background, so the counts stay current.
+- **Fast on big repos.** git work runs off the UI thread, the history streams in as it is read, and long lists draw only the rows on screen.
+- **Stage what you mean.** Stage, unstage or discard whole files, single hunks, or the lines you click.
+- **Clean up merged branches.** One dialog lists a remote's branches that are already merged, with when and by which commit, and deletes the ones you tick.
+- **The remote's website in a tab.** The repo's GitHub or GitLab page opens inside grit, next to its history.
+- **See the page, not just the diff.** Markdown and HTML changes show as the page they make, and images show before and after.
+- **Your git, unchanged.** Commits, pushes and pulls run the git CLI, so hooks, signing, LFS, line endings and credential helpers work as they do in a terminal.
+- **Keyboard first.** Every common action has a shortcut, and Ctrl+/ lists them.
+- **Make it yours.** 20 themes and skins with background pictures, glowing frames and live text.
+
 ## Install
 
 Download from the [releases page](https://github.com/directivegames/grit/releases/latest):
@@ -25,39 +37,63 @@ A `*` after a name means the repo has local changes. `↓2 ↑1` at the end of t
 
 ## What you can do
 
+### Many repos at once
+
+- **Repo list:** every repo, worktree and submodule in one tree, with `*` for local changes and `↓2 ↑1` for commits to pull and push. Pin the ones you use most to the **Pinned** tab. Ctrl+P jumps to a repo by name, and Ctrl+Tab goes back to the one before.
+- **Worktrees:** right-click a repo or worktree for **New worktree…**, or a branch in the left column for **New worktree for…**. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. **Prune worktrees** forgets ones whose folder is gone.
+- **Submodules:** open them like any repo, as you do worktrees; add, update, sync or remove them. A submodule joins the repo list when you double-click it in the refs tree, and stays until you hide it: hover its row and click the eye, or right-click it. The repo filter finds every submodule.
+
+### History
+
 - **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
-- **Commit actions:** right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
 - **One branch:** the picker at the left of the search box over the commits shows every branch, the current branch, or one branch you pick (type to find it). Or right-click a branch in the refs tree for Show only this branch. grit remembers it for each repo.
+- **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
+- **Commit actions:** right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
 - **Copy commits:** pick several commits with Ctrl-click or Shift-click (Shift+Up and Shift+Down work too), then press Ctrl+C to copy each one's full hash and whole message, with a line of dashes between commits. Right-click them to copy only the hashes.
+- **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
+
+![The history of one file across a rename, with a commit's version of the file as a page below](docs/images/file-history.png)
+
+### Local changes
+
 - **Local changes:** stage, unstage, discard and commit. Each file shows its whole path. Pick several files with Ctrl-click, Shift-click, Shift+Up and Shift+Down, or Ctrl+A, and act on them together. Your hooks and signing run as they do in a terminal. The list updates by itself within a second when you save, add or delete a file in another app; files git ignores, such as a build's output, don't cause a refresh.
 - **Hunks and lines:** stage, unstage or discard one hunk of a file with the buttons on its header in the diff. Or click changed lines to pick them (Shift-click for a range, Ctrl-click for one more) and use the buttons over the diff. Esc drops the picks.
-- **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
-- **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
-- **Website:** the fourth tab shows the repo's page on its remote's website (GitHub, GitLab and others) in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Links that would open a new window open in the tab. Sign-ins stay in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has; grit draws nothing over the page, so the page hides while a dialog is open.
-- **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
-- **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
-- **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
-- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out; if another worktree already has it checked out, that worktree opens instead. Click a branch to see its commits; clicking the checked-out branch keeps Local changes in view while there are any. When you check out a branch or come back to a repo, grit shows Local changes if there are any, else Commits.
-- **Clean up merged branches:** the Clean up button in the header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; it starts on your fork's `upstream` default branch if you have one, else the remote's own. Every branch starts ticked; untick the ones to keep (Up and Down move in the list, Enter or Space ticks and unticks), and tick the box under the list to delete your local copies too. The dialog stays open until git is done, and shows git's message if it fails. Branches checked out in a worktree are never listed. Drag the dialog's bottom-right corner to make it bigger; grit remembers the size. Branches merged with squash or rebase are not found.
 - **Stashes:** Stash all (the left arrow over the Unstaged list, beside Stage all with its down arrow) stashes your local changes, with a message and, if you like, untracked files. To stash only some files, pick them in Local changes, right-click and choose Stash; the other changes stay. Right-click a stash to apply, pop, drop it or make a branch from it. Click a stash to see its changes.
-- **Remotes:** Fetch, Pull, Rebase and Push in the header. grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it. Each remote's default branch has a `default` tag. A clone knows it; for a remote you added yourself, run `git remote set-head <remote> --auto` once.
-- **Worktrees:** right-click a repo or worktree for **New worktree…**, or a branch in the left column for **New worktree for…**. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. **Prune worktrees** forgets ones whose folder is gone.
-- **Submodules and worktrees:** open them like any repo; add, update, sync or remove submodules. A submodule joins the repo list when you double-click it in the refs tree, and stays until you hide it: hover its row and click the eye, or right-click it. The repo filter finds every submodule.
-- **Terminal:** your own shell in the repo's folder, under the repo view.
-- **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
-- **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.
-
-grit asks before anything that is hard to undo, including pushes.
+- **Conflicts:** when a merge, rebase, cherry-pick or revert stops on conflicts, a banner over Local changes says so, with Continue and Abort. Right-click a conflicted file to use your version or theirs, open it in your merge tool, or mark it as resolved. In a rebase, "mine" is your own commit being rebased, which git itself calls "theirs".
+- **Preview:** switch a Markdown or HTML file's diff to the page it makes, and see images before and after. Other files, such as PDFs, show the system's thumbnail.
 
 ![The Local changes tab, with unstaged and staged files, a file's diff, and the commit box](docs/images/local.png)
 
 ![A changed Markdown file shown as a page with the Preview switch, picture included](docs/images/preview.png)
 
-![The history of one file across a rename, with a commit's version of the file as a page below](docs/images/file-history.png)
+### Branches and remotes
+
+- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Double-click a branch to check it out; if another worktree already has it checked out, that worktree opens instead. Click a branch to see its commits; clicking the checked-out branch keeps Local changes in view while there are any. When you check out a branch or come back to a repo, grit shows Local changes if there are any, else Commits.
+- **Remotes:** Fetch, Pull, Rebase and Push in the header. grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it. Each remote's default branch has a `default` tag. A clone knows it; for a remote you added yourself, run `git remote set-head <remote> --auto` once.
+- **Clean up merged branches:** the Clean up button in the header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; it starts on your fork's `upstream` default branch if you have one, else the remote's own. Every branch starts ticked; untick the ones to keep (Up and Down move in the list, Enter or Space ticks and unticks), and tick the box under the list to delete your local copies too. The dialog stays open until git is done, and shows git's message if it fails. Branches checked out in a worktree are never listed. Drag the dialog's bottom-right corner to make it bigger; grit remembers the size. Branches merged with squash or rebase are not found.
+
+![The Clean up dialog listing ten merged branches on origin, each ticked, with when it was merged and the merge commit](docs/images/cleanup.png)
 
 ![The menu for a branch in the refs tree](docs/images/branches.png)
 
+### Files, website and terminal
+
+- **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
+- **Website:** the fourth tab shows the repo's page on its remote's website (GitHub, GitLab and others) in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Links that would open a new window open in the tab. Sign-ins stay in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has; grit draws nothing over the page, so the page hides while a dialog is open.
+- **Terminal:** your own shell in the repo's folder, under the repo view.
+
+![The Files tab with the work folder as a tree, changed files marked, and a file's text beside it; the remote's default branch has a default tag in the refs](docs/images/files.png)
+
+![The Website tab showing a repo's GitHub page inside grit, with Back, Forward, Reload and the address over it](docs/images/website.png)
+
+### Make it yours
+
+- **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
+- **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.
+
 ![The theme list open over grit](docs/images/themes.png)
+
+grit asks before anything that is hard to undo, including pushes.
 
 ## Keyboard shortcuts
 
