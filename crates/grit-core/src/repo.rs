@@ -398,8 +398,10 @@ mod tests {
     #[test]
     fn worktree_with_branch_finds_the_other_folder_that_has_it_checked_out() {
         let tmp = tempfile::tempdir().unwrap();
-        let main = crate::scan::normalize(&tmp.path().join("main"));
+        let main = tmp.path().join("main");
         std::fs::create_dir(&main).unwrap();
+        // Only a folder that exists can be made canonical (no 8.3 names, no /var link).
+        let main = crate::scan::normalize(&main);
         git(&main, &["init", "-q", "-b", "main"]);
         git(&main, &["config", "user.name", "Grit Test"]);
         git(&main, &["config", "user.email", "grit@example.com"]);
