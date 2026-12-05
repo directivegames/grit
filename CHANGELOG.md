@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.8 (2026-12-05)
+
+- The Stats tab has a Commits per week chart under the total: each bar is a week's commits, with the AI-assisted ones at the bottom. Hover a bar for its numbers.
+- A range shorter than 8 weeks, such as a new repo's, shows days instead of weeks, so a repo a few days old now has a graph.
+
 ## 0.7.7 (2026-12-05)
 
 - A Stats tab (Ctrl+5) charts the running total of commits on the checked-out branch, with the AI-assisted ones in the same chart, and lists the authors by commits with their AI-assisted share. Pick 3 months, 6 months, 1 year or All, and hover the chart for a week's numbers. Authors are merged through `.mailmap`.
