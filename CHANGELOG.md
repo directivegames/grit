@@ -3,6 +3,13 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.7 (2026-12-05)
+
+- A Stats tab (Ctrl+5) charts the running total of commits on the checked-out branch, with the AI-assisted ones in the same chart, and lists the authors by commits with their AI-assisted share. Pick 3 months, 6 months, 1 year or All, and hover the chart for a week's numbers. Authors are merged through `.mailmap`.
+- A commit counts as AI-assisted when a `Co-authored-by`, `Made-with` or `Model` line names an AI tool or model (Claude, Copilot, Cursor, Gemini, Grok, GPT and others), a line such as `Claude-Session:` is named after one, it says "Generated with Claude Code", aider made it, or an AI bot wrote it. A summary in the form `type(scope): text`, such as `fix(editor): keep the toolbar`, counts too.
+- Tab and Shift+Tab go to the next or previous tab of the repo. Text boxes and the terminal keep Tab.
+- The Website tab's page takes the keys only when you click it.
+
 ## 0.7.6 (2026-12-05)
 
 - CI status: each repo in the list shows whether GitHub's checks on its branch passed (a tick), failed (a cross) or are still running (a dot). It is the commit you last fetched from the branch's upstream. grit uses the GitHub sign-in you already have, from `gh auth login` or the one git keeps for HTTPS, and never asks for one; the token is not saved. GitHub and GitHub Enterprise only.
