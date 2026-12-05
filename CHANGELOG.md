@@ -3,6 +3,13 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.6 (2026-12-05)
+
+- CI status: each repo in the list shows whether GitHub's checks on its branch passed (a tick), failed (a cross) or are still running (a dot). It is the commit you last fetched from the branch's upstream. grit uses the GitHub sign-in you already have, from `gh auth login` or the one git keeps for HTTPS, and never asks for one; the token is not saved. GitHub and GitHub Enterprise only.
+- The CI button in the repo header lists the checks: failed and running jobs first, then passed jobs folded under their workflow, then skipped jobs. Each job shows how long it ran, and each workflow how long it took. Click a job, or press Enter on it, to see its log in the Website tab. Up, Down, Enter, Right, Left and Esc work in the list.
+- grit reads every repo's CI status every 5 minutes, and the open repo's every 20 seconds while its checks run or just after you push.
+- Commits to pull and push now show the number first, as `2↓ 1↑`, with the number in the main text colour.
+
 ## 0.7.5 (2026-12-05)
 
 - A Website tab (Ctrl+4) shows the repo's page on its remote's website in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Sign-ins are kept in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has. The page hides while a dialog is open.
