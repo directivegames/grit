@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.5 (2026-12-05)
+
+- A Website tab (Ctrl+4) shows the repo's page on its remote's website in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. Sign-ins are kept in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has. The page hides while a dialog is open.
+- Each remote's default branch has a `default` tag in the refs. A clone knows it; for a remote you added yourself, run `git remote set-head <remote> --auto` once.
+- The README starts with the highlights, groups the features by area, and has screenshots of Clean up, Files and Website.
+
 ## 0.7.4 (2026-12-05)
 
 - Clean up merged branches: the Clean up button in the repo header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; in a fork it starts on `upstream`'s default branch. Every branch starts ticked: untick the ones to keep with a click, or with Up, Down and Enter or Space. A checkbox deletes your local copies too. Branches checked out in a worktree are never listed. The dialog stays open until git is done, and shows git's message if it fails. Drag its corner to make it bigger.
