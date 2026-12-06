@@ -19,5 +19,8 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Dependencies build fast and without debug info: nobody steps through
+# them, and their debug info made the target folder several times larger.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
