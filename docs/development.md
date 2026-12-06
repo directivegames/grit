@@ -77,6 +77,15 @@ Results on 2026-12-02 (Windows, release build):
 
 The builds are not code-signed (macOS: ad hoc), so SmartScreen and Gatekeeper warn on first start; the `README.txt` in each package says how to open them anyway.
 
+### App icon
+
+Edit `crates/grit/resources/grit.svg` to change the icon. From that directory, use ImageMagick with librsvg and Python with Pillow to regenerate the README image and the Windows and macOS icons.
+
+```powershell
+magick -background none RSVG:grit.svg -strip PNG32:grit.png
+python -c "from PIL import Image; icon = Image.open('grit.png'); icon.save('grit.ico', sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)]); icon.save('grit.icns')"
+```
+
 ## GitHub Actions
 
 - `ci.yml`, on every pull request and push to `master`: `cargo fmt --check`, then clippy with warnings as errors and the tests, on Windows and macOS.

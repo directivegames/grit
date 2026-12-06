@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.11 (2026-12-06)
+
+- grit has a new orange app icon with a git branch.
+
 ## 0.7.10 (2026-12-06)
 
 - Right-click a folder in the Files tab and choose Show history to see the commits that changed any file in it.

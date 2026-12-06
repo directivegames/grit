@@ -45,7 +45,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 | Local changes tab: unstaged and staged files, each row showing the whole path (a path too long for the row loses the start of its folder, so the name stays). Click shows the file's diff beside the lists, with a Stage file or Unstage file button; double-click or the row's Stage/Unstage button moves a file; Stage all and Unstage all | `crates/grit-core/src/status.rs`, `crates/grit/src/changes_panel.rs` |
 | Commit and amend from the local changes tab (Ctrl+Enter commits). Writes go through the git CLI, so hooks and signing run as they do in a terminal. The history reloads after a commit | `crates/grit-core/src/status.rs`, `crates/grit/src/changes_panel.rs` |
 | The selected repo's status is read again when the window comes back to the front. The header shows the branch | `crates/grit/src/app.rs`, `crates/grit/src/repo_view.rs` |
-| App icon, embedded in the Windows executable | `crates/grit/resources/`, `crates/grit/build.rs` |
+| Commit graph app icon in the Windows executable and installer and the macOS app bundle | `crates/grit/resources/`, `crates/grit/build.rs`, `platform/windows/installer.iss`, `platform/macos/bundle.sh` |
 | Packages: Windows setup exe (Inno Setup, just me or all users) and macOS universal disk image, built by `cargo xtask dist` | `xtask/`, `platform/` |
 | CI on Windows and macOS (format, clippy, tests); releases from `v*` tags with smoke tests | `.github/workflows/` |
 | Updates from GitHub releases: checked at start and every 5 minutes, offered in the status bar, installed by a restart; `--update` on the command line | `crates/grit-core/src/update/`, `crates/grit/src/updater.rs` |
