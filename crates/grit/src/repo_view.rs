@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{
@@ -145,10 +145,13 @@ enum CommitAction {
     Copy(CopyText),
 }
 
-/// What the right-click menu of one commit row needs to know.
+/// What the right-click menu of a commit needs to know. The commit list and
+/// a file's or folder's history share it, so it names the commit by its id.
 #[derive(Clone)]
 struct CommitMenu {
-    ix: usize,
+    id: ObjectId,
+    short: SharedString,
+    summary: SharedString,
     view: WeakEntity<RepoView>,
     /// The checked-out branch, or "HEAD" when it is detached.
     head: SharedString,
@@ -156,14 +159,84 @@ struct CommitMenu {
     merge: bool,
     /// This commit is checked out already, with no branch.
     detached_here: bool,
+    /// The commits Copy acts on, in list order: every picked one if this
+    /// one is picked, else only this one. Filled when the menu opens.
+    picked: Vec<ObjectId>,
 }
 
 impl CommitMenu {
     fn item(&self, label: impl Into<SharedString>, action: CommitAction) -> PopupMenuItem {
-        let (view, ix) = (self.view.clone(), self.ix);
+        let (view, info) = (self.view.clone(), self.clone());
         PopupMenuItem::new(label).on_click(move |_, window, cx| {
-            let _ = view.update(cx, |this, cx| this.commit_action(ix, action, window, cx));
+            let _ = view.update(cx, |this, cx| this.commit_action(&info, action, window, cx));
         })
+    }
+
+    /// The menu: copy only, when several commits are picked.
+    fn items(self, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+        let picked = self.picked.len();
+        if picked > 1 {
+            let copy = |label: String, what| self.item(label, CommitAction::Copy(what));
+            return menu
+                .item(copy(
+                    format!("Copy {picked} hashes and messages"),
+                    CopyText::HashesAndMessages,
+                ))
+                .item(copy(format!("Copy {picked} hashes"), CopyText::Hashes));
+        }
+        let (tag_view, branch_view) = (self.view.clone(), self.view.clone());
+        let (id, short, summary) = (self.id, self.short.clone(), self.summary.clone());
+        let tag_short = short.clone();
+        let reset = self.clone();
+        let revert = if self.merge {
+            "Revert merge against its first parent"
+        } else {
+            "Revert commit"
+        };
+        menu.item(
+            PopupMenuItem::new("Create branch here…").on_click(move |_, window, cx| {
+                let _ = branch_view.update(cx, |this, cx| {
+                    this.open_branch_dialog(id.to_string(), format!("commit {short}"), window, cx)
+                });
+            }),
+        )
+        .item(
+            PopupMenuItem::new("Create tag here…").on_click(move |_, window, cx| {
+                let _ = tag_view.update(cx, |this, cx| {
+                    this.open_tag_dialog(id, tag_short.clone(), summary.clone(), window, cx)
+                });
+            }),
+        )
+        .separator()
+        .item(
+            self.item("Check out this commit…", CommitAction::CheckOut)
+                .disabled(self.detached_here),
+        )
+        .item(
+            self.item(
+                format!("Cherry-pick onto {}", self.head),
+                CommitAction::CherryPick,
+            )
+            .disabled(self.on_head_line),
+        )
+        .item(self.item(revert, CommitAction::Revert))
+        .submenu(
+            format!("Reset {} to here", self.head),
+            window,
+            cx,
+            move |menu, _, _| {
+                let item = |label, mode| reset.item(label, CommitAction::Reset(mode));
+                menu.item(item("Soft: keep changes staged…", ResetMode::Soft))
+                    .item(item("Mixed: keep changes unstaged…", ResetMode::Mixed))
+                    .item(item("Hard: discard changes…", ResetMode::Hard))
+            },
+        )
+        .separator()
+        .item(self.item(
+            "Copy hash and message",
+            CommitAction::Copy(CopyText::HashesAndMessages),
+        ))
+        .item(self.item("Copy commit hash", CommitAction::Copy(CopyText::Hashes)))
     }
 }
 
@@ -424,6 +497,10 @@ struct Search {
 /// The history of one file, shown in place of the commit list.
 struct FileHistory {
     path: String,
+    /// The history is of a folder, so it does not follow renames.
+    folder: bool,
+    /// The picked commits, for Copy; `selected` is the one shown.
+    picks: Picks<ObjectId>,
     commits: Vec<FileCommit>,
     loading: bool,
     error: Option<SharedString>,
@@ -684,7 +761,9 @@ impl RepoView {
                 |this, _, event: &ChangesEvent, window, cx| match event {
                     ChangesEvent::Committed => this.reload_history(cx),
                     ChangesEvent::FileSelected => cx.notify(),
-                    ChangesEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
+                    ChangesEvent::ShowHistory(path) => {
+                        this.show_file_history(path.clone(), false, cx)
+                    }
                     ChangesEvent::Resolve(how, paths) => {
                         this.on_resolve(*how, paths.clone(), window, cx)
                     }
@@ -697,7 +776,9 @@ impl RepoView {
             self._subscriptions.push(cx.subscribe(
                 &self.panel,
                 |this, _, event: &CommitPanelEvent, cx| match event {
-                    CommitPanelEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
+                    CommitPanelEvent::ShowHistory(path) => {
+                        this.show_file_history(path.clone(), false, cx)
+                    }
                 },
             ));
             // Redraw the branch, the counts and the local diff when the status
@@ -740,7 +821,12 @@ impl RepoView {
             self._subscriptions
                 .push(
                     cx.subscribe(&files, |this, _, event: &FilesEvent, cx| match event {
-                        FilesEvent::ShowHistory(path) => this.show_file_history(path.clone(), cx),
+                        FilesEvent::ShowHistory(path) => {
+                            this.show_file_history(path.clone(), false, cx)
+                        }
+                        FilesEvent::ShowFolderHistory(path) => {
+                            this.show_file_history(path.clone(), true, cx)
+                        }
                     }),
                 );
             self._subscriptions
@@ -1723,17 +1809,20 @@ impl RepoView {
         });
     }
 
-    /// Asks for a tag name and an optional message, then tags commit row `ix`.
-    fn open_tag_dialog(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.commits.get(ix) else {
-            return;
-        };
-        let target = row.id.to_string();
-        let short = row.short_id.clone();
+    /// Asks for a tag name and an optional message, then tags commit `id`.
+    fn open_tag_dialog(
+        &mut self,
+        id: ObjectId,
+        short: SharedString,
+        summary: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = id.to_string();
         let view = cx.entity().downgrade();
         let form = Form {
             title: format!("Tag commit {short}").into(),
-            note: Some(row.summary.clone().into()),
+            note: Some(summary),
             fields: vec![
                 ("Tag name, such as v1.2.0".into(), String::new()),
                 (
@@ -1760,27 +1849,24 @@ impl RepoView {
         });
     }
 
-    /// Runs `action` from the right-click menu on commit row `ix`. Checking
-    /// out and resetting ask first; cherry-pick and revert make a new commit,
-    /// so they just run, and a conflict shows git's message.
+    /// Runs `action` from the right-click menu of a commit. Checking out and
+    /// resetting ask first; cherry-pick and revert make a new commit, so they
+    /// just run, and a conflict shows git's message.
     fn commit_action(
         &mut self,
-        ix: usize,
+        info: &CommitMenu,
         action: CommitAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self.commits.get(ix) else {
-            return;
-        };
-        let (target, short) = (row.id.to_string(), row.short_id.clone());
-        let merge = row.graph.merge;
+        let (target, short) = (info.id.to_string(), info.short.clone());
+        let merge = info.merge;
         let head = self
             .head_branch(cx)
             .unwrap_or_else(|| "the detached HEAD".into());
         let view = cx.entity().downgrade();
         match action {
-            CommitAction::Copy(what) => self.copy_commits(Some(ix), what, cx),
+            CommitAction::Copy(what) => self.copy_ids(info.picked.clone(), what, cx),
             CommitAction::CherryPick => {
                 let done = format!("Cherry-picked {short} onto {head}");
                 self.run_git(None, done.into(), cx, move |path| {
@@ -2274,9 +2360,15 @@ impl RepoView {
     }
 
     /// Puts the hashes or messages of the commits `picked_for(ix)` gives on
-    /// the clipboard. Messages are read off the UI thread.
+    /// the clipboard.
     fn copy_commits(&mut self, ix: Option<usize>, what: CopyText, cx: &mut Context<Self>) {
         let ids = self.picked_for(ix);
+        self.copy_ids(ids, what, cx);
+    }
+
+    /// Puts the hashes or messages of `ids` on the clipboard. Messages are
+    /// read off the UI thread.
+    fn copy_ids(&mut self, ids: Vec<ObjectId>, what: CopyText, cx: &mut Context<Self>) {
         if ids.is_empty() {
             return;
         }
@@ -2711,13 +2803,19 @@ impl RepoView {
         cx.notify();
     }
 
-    /// Shows the commits that changed path in the Commits tab, newest first.
-    fn show_file_history(&mut self, path: String, cx: &mut Context<Self>) {
+    /// Shows the commits that changed path, a file or a `folder`, in the
+    /// Commits tab, newest first.
+    fn show_file_history(&mut self, path: String, folder: bool, cx: &mut Context<Self>) {
         self.page = Page::Commits;
         self.page_settled = true;
         let (repo, file) = (self.path.clone(), path.clone());
         let task = cx.background_spawn(async move {
-            file_history::file_history(&repo, &file).map_err(|e| format!("{e:#}"))
+            let history = if folder {
+                file_history::folder_history(&repo, &file)
+            } else {
+                file_history::file_history(&repo, &file)
+            };
+            history.map_err(|e| format!("{e:#}"))
         });
         let load = cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2738,6 +2836,8 @@ impl RepoView {
         });
         self.file_history = Some(FileHistory {
             path,
+            folder,
+            picks: Picks::default(),
             commits: Vec::new(),
             loading: true,
             error: None,
@@ -2758,8 +2858,56 @@ impl RepoView {
         cx.notify();
     }
 
-    /// Selects row ix of a file's history and shows that commit, with the file picked.
+    /// Picks row ix of a file's or folder's history alone and shows it.
     fn select_file_commit(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(history) = self.file_history.as_mut() else {
+            return;
+        };
+        let Some(id) = history.commits.get(ix).map(|c| c.id) else {
+            return;
+        };
+        history.picks.only(id);
+        self.show_file_commit(ix, cx);
+    }
+
+    /// A click on row ix of the history, picking as in the commit list:
+    /// alone, with Ctrl or Cmd to add or take off, with Shift for a range.
+    fn click_file_row(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let Some(history) = self.file_history.as_mut() else {
+            return;
+        };
+        let Some(id) = history.commits.get(ix).map(|c| c.id) else {
+            return;
+        };
+        if modifiers.shift {
+            let order: Vec<ObjectId> = history.commits.iter().map(|c| c.id).collect();
+            history.picks.range(&id, order);
+            self.show_file_commit(ix, cx);
+        } else if modifiers.control || modifiers.platform {
+            if history.picks.toggle(id) {
+                self.show_file_commit(ix, cx);
+            } else {
+                cx.notify();
+            }
+        } else {
+            self.select_file_commit(ix, cx);
+        }
+    }
+
+    /// The commits a menu on history commit `id` acts on, as `picked_for`
+    /// does for the commit list.
+    fn history_picked_for(&self, id: ObjectId) -> Vec<ObjectId> {
+        match &self.file_history {
+            Some(history) if history.picks.contains(&id) => {
+                history.picks.in_order(history.commits.iter().map(|c| c.id))
+            }
+            _ => vec![id],
+        }
+    }
+
+    /// Shows row ix of the history, with the file picked, without changing
+    /// the picks.
+    fn show_file_commit(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(history) = self.file_history.as_mut() else {
             return;
         };
@@ -2985,12 +3133,40 @@ impl RepoView {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(history) = &self.file_history {
-            if event.keystroke.key == "escape" {
+            let (key, m) = (event.keystroke.key.as_str(), &event.keystroke.modifiers);
+            if key == "escape" {
                 cx.stop_propagation();
                 self.close_file_history(cx);
                 return;
             }
+            if key == "c" && (m.control || m.platform) && !m.alt && !m.shift {
+                cx.stop_propagation();
+                let ids = history.picks.in_order(history.commits.iter().map(|c| c.id));
+                self.copy_ids(ids, CopyText::HashesAndMessages, cx);
+                return;
+            }
             let len = history.commits.len();
+            // Shift with Up or Down makes the picked range longer or shorter.
+            if m.shift
+                && (key == "up" || key == "down")
+                && let Some(at) = history.selected
+            {
+                cx.stop_propagation();
+                let next = if key == "up" {
+                    at.checked_sub(1)
+                } else {
+                    Some(at + 1)
+                };
+                if let Some(next) = next.filter(|&n| n < len) {
+                    let id = history.commits[next].id;
+                    let order: Vec<ObjectId> = history.commits.iter().map(|c| c.id).collect();
+                    if let Some(history) = self.file_history.as_mut() {
+                        history.picks.range(&id, order);
+                    }
+                    self.show_file_commit(next, cx);
+                }
+                return;
+            }
             let page = nav::page(&history.scroll, len);
             if let Some(next) = nav::step(&event.keystroke.key, history.selected, len, page) {
                 cx.stop_propagation();
@@ -3318,92 +3494,25 @@ impl RepoView {
                     .context_menu({
                         let view = view.clone();
                         let info = CommitMenu {
-                            ix,
+                            id: row.id,
+                            short: row.short_id.clone().into(),
+                            summary: row.summary.clone().into(),
                             view: view.clone(),
                             head: head.clone(),
                             on_head_line: row.on_head_line,
                             merge: row.graph.merge,
                             detached_here: row.head && detached,
+                            picked: Vec::new(),
                         };
                         move |menu, window, cx| {
                             let picked = view
                                 .upgrade()
-                                .map_or(1, |v| v.read(cx).picked_for(Some(ix)).len());
-                            if picked > 1 {
-                                let copy = |label: String, what| {
-                                    info.item(label, CommitAction::Copy(what))
-                                };
-                                return menu
-                                    .item(copy(
-                                        format!("Copy {picked} hashes and messages"),
-                                        CopyText::HashesAndMessages,
-                                    ))
-                                    .item(copy(format!("Copy {picked} hashes"), CopyText::Hashes));
+                                .map_or_else(|| vec![info.id], |v| v.read(cx).picked_for(Some(ix)));
+                            CommitMenu {
+                                picked,
+                                ..info.clone()
                             }
-                            let (tag_view, branch_view) = (view.clone(), view.clone());
-                            let reset = info.clone();
-                            let revert = if info.merge {
-                                "Revert merge against its first parent"
-                            } else {
-                                "Revert commit"
-                            };
-                            menu.item(PopupMenuItem::new("Create branch here…").on_click(
-                                move |_, window, cx| {
-                                    let _ = branch_view.update(cx, |this, cx| {
-                                        let Some(row) = this.commits.get(ix) else {
-                                            return;
-                                        };
-                                        let (start, from) = (
-                                            row.id.to_string(),
-                                            format!("commit {}", row.short_id),
-                                        );
-                                        this.open_branch_dialog(start, from, window, cx)
-                                    });
-                                },
-                            ))
-                            .item(PopupMenuItem::new("Create tag here…").on_click(
-                                move |_, window, cx| {
-                                    let _ = tag_view.update(cx, |this, cx| {
-                                        this.open_tag_dialog(ix, window, cx)
-                                    });
-                                },
-                            ))
-                            .separator()
-                            .item(
-                                info.item("Check out this commit…", CommitAction::CheckOut)
-                                    .disabled(info.detached_here),
-                            )
-                            .item(
-                                info.item(
-                                    format!("Cherry-pick onto {}", info.head),
-                                    CommitAction::CherryPick,
-                                )
-                                .disabled(info.on_head_line),
-                            )
-                            .item(info.item(revert, CommitAction::Revert))
-                            .submenu(
-                                format!("Reset {} to here", info.head),
-                                window,
-                                cx,
-                                move |menu, _, _| {
-                                    let item =
-                                        |label, mode| reset.item(label, CommitAction::Reset(mode));
-                                    menu.item(item("Soft: keep changes staged…", ResetMode::Soft))
-                                        .item(item(
-                                            "Mixed: keep changes unstaged…",
-                                            ResetMode::Mixed,
-                                        ))
-                                        .item(item("Hard: discard changes…", ResetMode::Hard))
-                                },
-                            )
-                            .separator()
-                            .item(info.item(
-                                "Copy hash and message",
-                                CommitAction::Copy(CopyText::HashesAndMessages),
-                            ))
-                            .item(
-                                info.item("Copy commit hash", CommitAction::Copy(CopyText::Hashes)),
-                            )
+                            .items(menu, window, cx)
                         }
                     })
                     .when(!searching, |el| {
@@ -3617,12 +3726,12 @@ impl RepoView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(history.path.clone()),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(format!("· {count} · follows renames")),
-            )
+            .child(div().flex_none().text_color(theme.muted_foreground).child(
+                match history.folder {
+                    true => format!("· {count}"),
+                    false => format!("· {count} · follows renames"),
+                },
+            ))
             .child(div().flex_1())
             .child(
                 Button::new("close-file-history")
@@ -3670,15 +3779,21 @@ impl RepoView {
     ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let selection = selection_color(self.focus.is_focused(window), &theme);
+        let view = cx.entity().downgrade();
+        let branch = self.head_branch(cx);
+        let detached = branch.is_none();
+        let head: SharedString = branch.unwrap_or_else(|| "HEAD".into()).into();
+        let head_id = self.commits.iter().find(|row| row.head).map(|row| row.id);
         let Some(history) = &self.file_history else {
             return Vec::new();
         };
         range
             .filter_map(|ix| history.commits.get(ix).map(|c| (ix, c)))
             .map(|(ix, commit)| {
-                let selected = history.selected == Some(ix);
+                let selected = history.picks.contains(&commit.id);
                 // An older name, from before a rename.
-                let renamed = (commit.path != history.path).then(|| commit.path.clone());
+                let renamed =
+                    (!history.folder && commit.path != history.path).then(|| commit.path.clone());
                 h_flex()
                     .id(("file-commit", ix))
                     .w_full()
@@ -3688,10 +3803,50 @@ impl RepoView {
                     .text_sm()
                     .when(selected, |el| el.bg(selection))
                     .when(!selected, |el| el.hover(|style| style.bg(theme.list_hover)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
-                        this.select_file_commit(ix, cx);
+                        this.click_file_row(ix, event.modifiers(), cx);
                     }))
+                    // A right-click on a row that is not picked picks it
+                    // alone, so the menu acts on what it shows.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.focus, cx);
+                            let picked = this.file_history.as_ref().is_some_and(|h| {
+                                h.commits.get(ix).is_some_and(|c| h.picks.contains(&c.id))
+                            });
+                            if !picked {
+                                this.select_file_commit(ix, cx);
+                            }
+                        }),
+                    )
+                    .context_menu({
+                        let view = view.clone();
+                        // The history is of HEAD, so every commit is on its line.
+                        let info = CommitMenu {
+                            id: commit.id,
+                            short: commit.short_id.clone().into(),
+                            summary: commit.summary.clone().into(),
+                            view: view.clone(),
+                            head: head.clone(),
+                            on_head_line: true,
+                            merge: commit.merge,
+                            detached_here: detached && head_id == Some(commit.id),
+                            picked: Vec::new(),
+                        };
+                        move |menu, window, cx| {
+                            let picked = view.upgrade().map_or_else(
+                                || vec![info.id],
+                                |v| v.read(cx).history_picked_for(info.id),
+                            );
+                            CommitMenu {
+                                picked,
+                                ..info.clone()
+                            }
+                            .items(menu, window, cx)
+                        }
+                    })
                     .child(
                         h_flex()
                             .flex_1()

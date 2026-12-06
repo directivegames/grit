@@ -28,6 +28,8 @@ use crate::zoom::upx;
 pub enum FilesEvent {
     /// Show the commits that changed this file.
     ShowHistory(String),
+    /// Show the commits that changed any file in this folder.
+    ShowFolderHistory(String),
 }
 
 /// The most search results shown.
@@ -572,7 +574,13 @@ impl FilesPanel {
                             (self.repo.clone(), entry.path.clone(), panel.clone());
                         move |menu, _, _| {
                             if is_dir {
-                                return folder_items(menu, repo.join(&path));
+                                let (folder, panel) = (path.clone(), panel.clone());
+                                return folder_items(menu, repo.join(&path), move |_, cx| {
+                                    let folder = folder.clone();
+                                    let _ = panel.update(cx, |_, cx| {
+                                        cx.emit(FilesEvent::ShowFolderHistory(folder))
+                                    });
+                                });
                             }
                             let (path, panel) = (path.clone(), panel.clone());
                             file_items(
@@ -661,6 +669,7 @@ fn work_version(path: &str) -> Versions {
 fn folder_items(
     menu: gpui_kit::component::menu::PopupMenu,
     folder: PathBuf,
+    show_history: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::component::menu::PopupMenu {
     let reveal = if cfg!(target_os = "macos") {
         "Show in Finder"
@@ -668,7 +677,11 @@ fn folder_items(
         "Show in Explorer"
     };
     let copy = folder.clone();
-    menu.item(PopupMenuItem::new(reveal).on_click(move |_, _, cx| {
+    menu.item(
+        PopupMenuItem::new("Show history").on_click(move |_, window, cx| show_history(window, cx)),
+    )
+    .separator()
+    .item(PopupMenuItem::new(reveal).on_click(move |_, _, cx| {
         cx.open_with_system(&folder);
     }))
     .item(PopupMenuItem::new("Copy path").on_click(move |_, _, cx| {

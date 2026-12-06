@@ -51,7 +51,7 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 - **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
 - **Commit actions:** right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
 - **Copy commits:** pick several commits with Ctrl-click or Shift-click (Shift+Up and Shift+Down work too), then press Ctrl+C to copy each one's full hash and whole message, with a line of dashes between commits. Right-click them to copy only the hashes.
-- **File history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. Esc goes back.
+- **File and folder history:** right-click a file and choose **Show history** to list the commits that changed it, across renames. On a folder in the Files tab, it lists the commits that changed any file in it. Right-click a commit there for the same menu as in the commit list, and Ctrl-click or Shift-click to pick several. Esc goes back.
 
 ![The history of one file across a rename, with a commit's version of the file as a page below](docs/images/file-history.png)
 
@@ -79,7 +79,7 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 
 ### Files, stats and terminal
 
-- **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
+- **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path, or a folder for Show history, Show in Explorer and Copy path.
 - **Stats:** the fourth tab charts the running total of commits on the checked-out branch, with the AI-assisted ones beside them, then the commits made each week, and lists the authors by commits. A range shorter than 8 weeks, such as a new repo's, shows days instead of weeks. AI-assisted means a `Co-authored-by`, `Made-with` or `Model` line naming an AI tool or model (Claude, Copilot, Cursor, Gemini, Grok, GPT and others), a line such as `Claude-Session:` whose name is an AI tool, a summary in the form `type(scope): text` such as `fix(editor): keep the toolbar`, a "Generated with Claude Code" line, or an aider or AI bot author. Pick 3 months, 6 months, 1 year or All; hover a chart for a week's or day's numbers. Authors are merged through `.mailmap`.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 
