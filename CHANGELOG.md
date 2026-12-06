@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.10 (2026-12-06)
+
+- Right-click a folder in the Files tab and choose Show history to see the commits that changed any file in it.
+- In a file's or folder's history, right-click a commit for the same menu as in the commit list: create a branch or tag, check out, revert, reset and copy. Ctrl-click and Shift-click pick several commits, and Ctrl+C copies them.
+- The Website tab is gone. The globe button and Ctrl+Shift+G still open the repo's page, and CI checks open in your own browser. Stats is now Ctrl+4.
+
 ## 0.7.9 (2026-12-05)
 
 - The Website tab's address is a text box: select it to copy the page's address, or type an address and press Enter to go there.
