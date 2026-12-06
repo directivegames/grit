@@ -52,7 +52,6 @@ use crate::graph_view::{graph_cell, graph_width, graph_width_range};
 use crate::refs_panel::{RefsEvent, RefsPanel};
 use crate::stats_panel::StatsPanel;
 use crate::terminal_view::{TerminalEvent, TerminalView};
-use crate::web_page::WebPage;
 use grit_core::ci::Row;
 
 mod conflicts;
@@ -84,21 +83,13 @@ pub enum Page {
     Local,
     Commits,
     Files,
-    /// The remote's web page, in a browser inside grit.
-    Web,
     /// Commits over time and per author.
     Stats,
 }
 
 impl Page {
     /// The tabs in the order they show.
-    const ALL: [Page; 5] = [
-        Page::Local,
-        Page::Commits,
-        Page::Files,
-        Page::Web,
-        Page::Stats,
-    ];
+    const ALL: [Page; 4] = [Page::Local, Page::Commits, Page::Files, Page::Stats];
 
     /// The tab after this one, or before it with `back`, going round at
     /// the ends.
@@ -360,8 +351,6 @@ pub struct RepoView {
     /// The remote's web page; `None` while unknown or when there is none.
     web_url: Option<String>,
     _web_task: Task<()>,
-    /// The Website tab, made the first time it is shown.
-    web: Option<Entity<WebPage>>,
     /// This repo is the one on show in the window.
     on_show: bool,
     /// The Stats tab, made the first time it is shown.
@@ -376,8 +365,8 @@ pub struct RepoView {
     ci_skipped_open: bool,
     /// The list of checks has the keys while it is open.
     ci_focus: FocusHandle,
-    /// The keys on the Website and Stats tabs, so Tab and the window's
-    /// shortcuts reach grit there.
+    /// The keys on the Stats tab, so Tab and the window's shortcuts reach
+    /// grit there.
     page_focus: FocusHandle,
     /// The row of the list the keys are on, as an index into
     /// `Status::rows`.
@@ -509,7 +498,6 @@ impl RepoView {
             _notice_timer: None,
             web_url: None,
             _web_task: web_task,
-            web: None,
             on_show: true,
             stats: None,
             _subscriptions: vec![ci_seen],
@@ -1965,9 +1953,6 @@ impl RepoView {
         cx.spawn(async move |this, cx| {
             let url = task.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(web) = &this.web {
-                    web.update(cx, |web, cx| web.set_home(url.clone(), cx));
-                }
                 this.web_url = url;
                 cx.notify();
             });
@@ -2358,9 +2343,8 @@ impl RepoView {
                     window.focus(&handle, cx);
                 }
             }
-            Page::Web | Page::Stats => window.focus(&self.page_focus, cx),
+            Page::Stats => window.focus(&self.page_focus, cx),
         }
-        self.sync_web(cx);
         self.sync_stats(cx);
         cx.notify();
     }
@@ -2380,15 +2364,12 @@ impl RepoView {
         stats.update(cx, |stats, cx| stats.refresh(cx));
     }
 
-    /// Tells the view whether this repo is the one on show, so the browser
-    /// on its Website tab hides when another repo is picked.
-    pub fn set_on_show(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// Tells the view whether this repo is the one on show, so its CI is
+    /// read often only while it is.
+    pub fn set_on_show(&mut self, on: bool) {
         self.on_show = on;
-        self.sync_web(cx);
     }
 
-    /// Shows the browser only while its tab and this repo are on show,
-    /// making it the first time.
     /// Asks for this folder's CI status again. Unless `now`, not if it was
     /// asked for in the last half minute, as git changes come in bursts.
     fn check_ci(&mut self, now: bool, cx: &mut Context<Self>) {
@@ -2448,7 +2429,6 @@ impl RepoView {
                 .and_then(|(status, rows)| rows.iter().position(|row| status.can_pick(row)));
         }
         self.ci_open = open;
-        self.sync_web(cx);
         cx.notify();
     }
 
@@ -2461,7 +2441,7 @@ impl RepoView {
 
     /// Does what a row of the list of checks does, from a click or the
     /// keys: opens a check's log, or opens or folds a workflow.
-    fn pick_ci_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_ci_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some((status, rows)) = self.ci_rows(cx) else {
             return;
         };
@@ -2469,7 +2449,7 @@ impl RepoView {
         match rows.get(ix) {
             Some(Row::Check { index, .. }) => {
                 if let Some(url) = status.checks.get(*index).and_then(|c| c.url.clone()) {
-                    self.open_ci_page(url, window, cx);
+                    self.open_ci_page(url, cx);
                 }
             }
             Some(Row::Workflow { name, .. }) => self.toggle_ci_group(Some(name.clone()), cx),
@@ -2482,7 +2462,7 @@ impl RepoView {
     /// Home and End move over the rows that do something; Enter or Space
     /// does it; Right opens a workflow and Left folds it, or goes from a job
     /// up to its workflow. Esc closes the list (the popover does that).
-    fn on_ci_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_ci_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         if keys.modifiers.control || keys.modifiers.platform || keys.modifiers.alt {
             return;
@@ -2498,7 +2478,7 @@ impl RepoView {
         match (key, cursor.and_then(|c| rows.get(c).map(|row| (c, row)))) {
             ("enter" | "space", Some((c, _))) => {
                 cx.stop_propagation();
-                self.pick_ci_row(c, window, cx);
+                self.pick_ci_row(c, cx);
             }
             (
                 "right",
@@ -2509,7 +2489,7 @@ impl RepoView {
                 Some((c, Row::Workflow { open: true, .. } | Row::Skipped { open: true, .. })),
             ) => {
                 cx.stop_propagation();
-                self.pick_ci_row(c, window, cx);
+                self.pick_ci_row(c, cx);
             }
             (
                 "left",
@@ -2545,13 +2525,10 @@ impl RepoView {
         }
     }
 
-    /// Shows a check's page, or the commit's checks, in the Website tab.
-    fn open_ci_page(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a check's page, or the commit's checks, in the user's browser.
+    fn open_ci_page(&mut self, url: String, cx: &mut Context<Self>) {
         self.set_ci_open(false, cx);
-        self.show_page(Page::Web, window, cx);
-        if let Some(web) = &self.web {
-            web.update(cx, |web, cx| web.open(url, cx));
-        }
+        cx.open_url(&url);
     }
 
     /// The CI button in the header, with the list of checks it opens.
@@ -2591,24 +2568,12 @@ impl RepoView {
                     let keys = list.clone();
                     ci_list(&target, &status, &rows, cursor, &scroll, list.clone(), cx)
                         .track_focus(&focus)
-                        .on_key_down(move |event, window, cx| {
-                            let _ = keys.update(cx, |this, cx| this.on_ci_key(event, window, cx));
+                        .on_key_down(move |event, _, cx| {
+                            let _ = keys.update(cx, |this, cx| this.on_ci_key(event, cx));
                         })
                 })
                 .into_any_element(),
         )
-    }
-
-    fn sync_web(&mut self, cx: &mut Context<Self>) {
-        // The browser would cover the list of checks.
-        let shown = self.page == Page::Web && self.on_show && !self.ci_open;
-        if shown && self.web.is_none() {
-            let home = self.web_url.clone();
-            self.web = Some(cx.new(|cx| WebPage::new(home, cx)));
-        }
-        if let Some(web) = &self.web {
-            web.update(cx, |web, _| web.set_shown(shown));
-        }
     }
 
     /// The tab bar over the two pages, with the number of changed files.
@@ -2621,8 +2586,7 @@ impl RepoView {
             Page::Local => 0,
             Page::Commits => 1,
             Page::Files => 2,
-            Page::Web => 3,
-            Page::Stats => 4,
+            Page::Stats => 3,
         };
         let view = cx.entity().downgrade();
         crate::page_tabs::bar("repo-tabs", selected)
@@ -2642,21 +2606,15 @@ impl RepoView {
                 selected == 2,
             ))
             .child(crate::page_tabs::tab(
-                "icons/globe.svg",
-                "Website",
-                selected == 3,
-            ))
-            .child(crate::page_tabs::tab(
                 "icons/chart-line.svg",
                 "Stats",
-                selected == 4,
+                selected == 3,
             ))
             .on_click(move |ix, window, cx| {
                 let page = match *ix {
                     0 => Page::Local,
                     1 => Page::Commits,
                     2 => Page::Files,
-                    3 => Page::Web,
                     _ => Page::Stats,
                 };
                 let _ = view.update(cx, |this, cx| this.show_page(page, window, cx));
@@ -3912,9 +3870,6 @@ impl Focusable for RepoView {
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_panels(window, cx);
-        // Some actions move to another page by themselves; the browser
-        // must hide then too.
-        self.sync_web(cx);
         if self.want_focus {
             self.want_focus = false;
             window.focus(&self.focus, cx);
@@ -4030,11 +3985,6 @@ impl Render for RepoView {
                     .into_any_element()
             }
             Page::Files => self.render_files_page(cx),
-            Page::Web => div()
-                .size_full()
-                .track_focus(&self.page_focus)
-                .children(self.web.clone())
-                .into_any_element(),
             Page::Stats => div()
                 .size_full()
                 .track_focus(&self.page_focus)
@@ -4142,8 +4092,8 @@ fn ci_list(
                 let view = view.clone();
                 el.cursor_pointer()
                     .hover(|el| el.bg(theme.list_hover))
-                    .on_click(move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| this.pick_ci_row(ix, window, cx));
+                    .on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.pick_ci_row(ix, cx));
                     })
             });
         match row {

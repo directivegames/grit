@@ -158,7 +158,7 @@ actions!(grit, [NextPanel, PreviousPanel, NextPage, PreviousPage]);
 /// read the arrow keys whatever modifiers are held.
 ///
 /// Tab and Shift+Tab go to the next or previous tab of the repo (Local
-/// changes, Commits, Files, Website, Stats). Text boxes bind Tab
+/// changes, Commits, Files, Stats). Text boxes bind Tab
 /// themselves, so theirs comes first; the shell and popovers keep it.
 pub fn bind_keys(cx: &mut App) {
     use gpui_kit::base::actions::{SelectDown, SelectUp};
@@ -997,8 +997,7 @@ impl GritApp {
             "1" => Some(Page::Local),
             "2" => Some(Page::Commits),
             "3" => Some(Page::Files),
-            "4" => Some(Page::Web),
-            "5" => Some(Page::Stats),
+            "4" => Some(Page::Stats),
             _ => None,
         };
         if let Some(page) = page {
@@ -1326,7 +1325,7 @@ impl GritApp {
             let on = self.selected.as_ref() == Some(path);
             view.update(cx, |view, cx| {
                 view.watch_work_folder(on, cx);
-                view.set_on_show(on, cx);
+                view.set_on_show(on);
             });
         }
     }

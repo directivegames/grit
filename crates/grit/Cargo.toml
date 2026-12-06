@@ -11,7 +11,6 @@ futures = "0.3.34"
 # GPUI's own image crate, to read a picture's size.
 image = { version = "0.25.10", default-features = false }
 alacritty_terminal = { version = "0.26.0", default-features = false }
-wry = { version = "0.53", default-features = false, features = ["os-webview"] }
 
 [dev-dependencies]
 serde_json = "1.0.154"

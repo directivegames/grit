@@ -13,7 +13,6 @@ A fast desktop git client for people who work in many repos and worktrees at onc
 - **Stage what you mean.** Stage, unstage or discard whole files, single hunks, or the lines you click.
 - **CI at a glance.** Each repo in the list shows whether GitHub's checks on its branch passed, failed or are still running, using the GitHub sign-in you already have.
 - **Clean up merged branches.** One dialog lists a remote's branches that are already merged, with when and by which commit, and deletes the ones you tick.
-- **The remote's website in a tab.** The repo's GitHub or GitLab page opens inside grit, next to its history.
 - **See the page, not just the diff.** Markdown and HTML changes show as the page they make, and images show before and after.
 - **Your git, unchanged.** Commits, pushes and pulls run the git CLI, so hooks, signing, LFS, line endings and credential helpers work as they do in a terminal.
 - **Keyboard first.** Every common action has a shortcut, and Ctrl+/ lists them.
@@ -41,7 +40,7 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 ### Many repos at once
 
 - **Repo list:** every repo, worktree and submodule in one tree, with `*` for local changes and `2↓ 1↑` for commits to pull and push. Pin the ones you use most to the **Pinned** tab. Ctrl+P jumps to a repo by name, and Ctrl+Tab goes back to the one before.
-- **CI status:** a tick, a cross or a dot after a repo's name says whether the checks on its branch passed, failed or are still running on GitHub. It is the commit you last fetched from the branch's upstream, so commits you have not pushed don't count. The CI button in the header lists the checks: failed and running jobs first, then passed jobs folded under their workflow, then skipped jobs. Each shows how long it took. Click a workflow to open it, or a job to see its log in the Website tab. The keys work too: Up and Down move, Enter opens, Right and Left open and fold a workflow, and Esc closes the list. grit reads every repo's status every 5 minutes, and the open repo's every 20 seconds while its checks run or just after you push. It uses the GitHub sign-in you already have: `gh auth login`, or the one git keeps for HTTPS (Git Credential Manager, the macOS keychain). It never asks for one, and with none, nothing shows. GitHub and GitHub Enterprise only.
+- **CI status:** a tick, a cross or a dot after a repo's name says whether the checks on its branch passed, failed or are still running on GitHub. It is the commit you last fetched from the branch's upstream, so commits you have not pushed don't count. The CI button in the header lists the checks: failed and running jobs first, then passed jobs folded under their workflow, then skipped jobs. Each shows how long it took. Click a workflow or a job to open its page in your browser. The keys work too: Up and Down move, Enter opens, Right and Left open and fold a workflow, and Esc closes the list. grit reads every repo's status every 5 minutes, and the open repo's every 20 seconds while its checks run or just after you push. It uses the GitHub sign-in you already have: `gh auth login`, or the one git keeps for HTTPS (Git Credential Manager, the macOS keychain). It never asks for one, and with none, nothing shows. GitHub and GitHub Enterprise only.
 - **Worktrees:** right-click a repo or worktree for **New worktree…**, or a branch in the left column for **New worktree for…**. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. **Prune worktrees** forgets ones whose folder is gone.
 - **Submodules:** open them like any repo, as you do worktrees; add, update, sync or remove them. A submodule joins the repo list when you double-click it in the refs tree, and stays until you hide it: hover its row and click the eye, or right-click it. The repo filter finds every submodule.
 
@@ -78,16 +77,13 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 
 ![The menu for a branch in the refs tree](docs/images/branches.png)
 
-### Files, website, stats and terminal
+### Files, stats and terminal
 
 - **Files:** the third tab shows every file and folder in the work folder, as on disk. Click a file to see its text, or switch to Preview. The search box over the tree (Ctrl+F) finds files by name anywhere in the folder; Esc goes back to the tree, opened at the file you picked. Files git ignores are dimmed, and changed files show their status letter. Right-click a file for Show history, Open, Show in Explorer and Copy path.
-- **Website:** the fourth tab shows the repo's page on its remote's website (GitHub, GitLab and others) in a browser inside grit, with Back, Forward, Reload, a button back to the repo's page, and one to open the page in your own browser. The address box shows where the page is: select it to copy it, or type an address and press Enter to go there (`https://` is added when you leave it out). Links that would open a new window open in the tab. The page gets the keys when you click it. Sign-ins stay in grit, apart from your own browser. On Windows it uses the Microsoft Edge WebView2 Runtime, which Windows 11 has; grit draws nothing over the page, so the page hides while a dialog is open.
-- **Stats:** the fifth tab charts the running total of commits on the checked-out branch, with the AI-assisted ones beside them, then the commits made each week, and lists the authors by commits. A range shorter than 8 weeks, such as a new repo's, shows days instead of weeks. AI-assisted means a `Co-authored-by`, `Made-with` or `Model` line naming an AI tool or model (Claude, Copilot, Cursor, Gemini, Grok, GPT and others), a line such as `Claude-Session:` whose name is an AI tool, a summary in the form `type(scope): text` such as `fix(editor): keep the toolbar`, a "Generated with Claude Code" line, or an aider or AI bot author. Pick 3 months, 6 months, 1 year or All; hover a chart for a week's or day's numbers. Authors are merged through `.mailmap`.
+- **Stats:** the fourth tab charts the running total of commits on the checked-out branch, with the AI-assisted ones beside them, then the commits made each week, and lists the authors by commits. A range shorter than 8 weeks, such as a new repo's, shows days instead of weeks. AI-assisted means a `Co-authored-by`, `Made-with` or `Model` line naming an AI tool or model (Claude, Copilot, Cursor, Gemini, Grok, GPT and others), a line such as `Claude-Session:` whose name is an AI tool, a summary in the form `type(scope): text` such as `fix(editor): keep the toolbar`, a "Generated with Claude Code" line, or an aider or AI bot author. Pick 3 months, 6 months, 1 year or All; hover a chart for a week's or day's numbers. Authors are merged through `.mailmap`.
 - **Terminal:** your own shell in the repo's folder, under the repo view.
 
 ![The Files tab with the work folder as a tree, changed files marked, and a file's text beside it; the remote's default branch has a default tag in the refs](docs/images/files.png)
-
-![The Website tab showing a repo's GitHub page inside grit, with Back, Forward, Reload and the address over it](docs/images/website.png)
 
 ### Make it yours
 
@@ -109,7 +105,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Ctrl+F | Search the commits when the commit list or a commit has the focus; else filter the refs, or the repo list when it has the focus |
 | Ctrl+Left, Ctrl+Right | The panel to the left or right: the repo list, the refs, then Local changes, Commits or Files. In a text box they move by word |
 | Ctrl+Tab | Back to the repo you had open before |
-| Ctrl+1 to Ctrl+5 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits, Files, Website or Stats tab otherwise (Ctrl+3 to Ctrl+5 are always the repo's) |
+| Ctrl+1 to Ctrl+4 | Repos or Pinned tab when the repo list has the focus; Local changes, Commits, Files or Stats tab otherwise (Ctrl+3 and Ctrl+4 are always the repo's) |
 | Tab, Shift+Tab | The next or previous tab of the repo, going round at the ends. Text boxes and the terminal keep Tab |
 | Arrows, Page Up/Down, Home, End | Move through the list you clicked last |
 | Shift+Up, Shift+Down | Make the picked range of files or commits longer or shorter |
@@ -134,7 +130,7 @@ grit checks for a new release when it starts and every 5 minutes after, and show
 
 ## Data
 
-Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The Website tab keeps its sign-ins and cache in a `webview` folder there. The GitHub token grit uses for CI status stays in memory and is never saved. grit changes a repo only when you ask it to.
+Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The GitHub token grit uses for CI status stays in memory and is never saved. grit changes a repo only when you ask it to.
 
 ## Not there yet
 
