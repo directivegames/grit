@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.14 (2026-12-07)
+
+- Press Ctrl+D (Cmd+D on macOS), or right-click a file and choose Open in diff tool, to compare it in your own diff tool. This works in Local changes and in a commit's files. grit uses the tool set in git (`diff.tool`), or else one it finds on your computer, such as p4merge, WinMerge, Beyond Compare, VS Code or FileMerge.
+
 ## 0.7.13 (2026-12-07)
 
 - The Repos and Pinned lists keep themselves up to date. Repos and worktrees you add or delete outside grit show up or go when you come back to grit, and every minute while it is in front. If the worktree you have open is deleted, its repo opens instead.
