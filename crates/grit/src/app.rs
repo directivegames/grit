@@ -1493,32 +1493,31 @@ impl GritApp {
                 }
             }
         }
-        groups.sort_by(|a, b| a.0.cmp(&b.0));
-        repos.sort_by(|a, b| a.0.cmp(&b.0));
-        groups
-            .into_iter()
-            .chain(repos)
-            .map(|(_, item)| item)
-            .collect()
+        folders_then_repos(groups, repos)
     }
 
-    /// The pinned repos and folders, in the order they were pinned. A pinned
-    /// folder holds the repos inside it, as on the Repos tab.
+    /// The pinned repos and folders, sorted as on the Repos tab: folders
+    /// first, then repos, each by name. A pinned folder holds the repos
+    /// inside it, as on the Repos tab.
     fn pinned_items(&self, nodes: &mut HashMap<SharedString, Node>) -> Vec<TreeItem> {
-        self.library
-            .pinned
-            .iter()
-            .filter_map(|path| {
-                if self.library.contains_repo(path) {
-                    return self.repo_item(path, false, nodes);
+        let mut groups = Vec::new();
+        let mut repos = Vec::new();
+        for path in &self.library.pinned {
+            let name = folder_name(path);
+            if self.library.contains_repo(path) {
+                if let Some(item) = self.repo_item(path, false, nodes) {
+                    repos.push((name.to_lowercase(), item));
                 }
-                let members = self.library.repos_in(path);
-                if members.is_empty() {
-                    return None;
-                }
-                self.group_item(&folder_name(path), path, &members, nodes)
-            })
-            .collect()
+                continue;
+            }
+            let members = self.library.repos_in(path);
+            if !members.is_empty()
+                && let Some(item) = self.group_item(&name, path, &members, nodes)
+            {
+                groups.push((name.to_lowercase(), item));
+            }
+        }
+        folders_then_repos(groups, repos)
     }
 
     /// Whether the repo list shows the submodule at `path`.
@@ -2684,6 +2683,21 @@ fn removable(node: &Node) -> Option<PathBuf> {
 /// Row id for a work folder. Top-level ids carry the path after the first `:`.
 fn work_folder_id(path: &Path) -> SharedString {
     format!("repo:{}", path.display()).into()
+}
+
+/// Rows for the repo list: the folders, then the repos, each sorted by the
+/// lowercase name they come with.
+fn folders_then_repos(
+    mut groups: Vec<(String, TreeItem)>,
+    mut repos: Vec<(String, TreeItem)>,
+) -> Vec<TreeItem> {
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    repos.sort_by(|a, b| a.0.cmp(&b.0));
+    groups
+        .into_iter()
+        .chain(repos)
+        .map(|(_, item)| item)
+        .collect()
 }
 
 fn folder_name(path: &Path) -> String {
