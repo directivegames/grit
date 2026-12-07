@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.12 (2026-12-07)
+
+- Copy the paths of several files in Local changes: pick them and choose Copy N paths in the right-click menu, or press Ctrl+C (Cmd+C on macOS).
+- Right-click a repo or worktree for Copy name, and a branch for Copy name.
+- Up, Down and Enter move through the right-click menus in the repo list and the refs, instead of moving the list behind the menu.
+
 ## 0.7.11 (2026-12-06)
 
 - grit has a new orange app icon with a git branch.
