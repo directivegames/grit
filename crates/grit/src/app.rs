@@ -104,8 +104,14 @@ pub struct GritApp {
     status: Option<SharedString>,
     /// The update offer, shown in the status bar.
     updater: Entity<Updater>,
-    /// The repo list is being scanned again.
+    /// The refresh button's scan runs, so the button spins.
     rescanning: bool,
+    /// Any scan of the repo list runs, the button's or one of its own.
+    scanning: bool,
+    /// When the last scan of the repo list started.
+    scanned_at: Option<Instant>,
+    /// The window is in front, so the list scans itself now and then.
+    window_active: bool,
     /// The window's own focus, so its shortcuts work before anything is clicked.
     focus: FocusHandle,
     /// Work folders with local changes, marked with `*` in the list.
@@ -193,6 +199,9 @@ const HIDE_SUBMODULE: &str = "Hide from the list";
 /// How often grit looks for repos to fetch in the background, and how
 /// long pinned repos and the rest go between fetches.
 const FETCH_LOOK: Duration = Duration::from_secs(60);
+/// The shortest time between two scans of the repo list that grit starts
+/// on its own.
+const AUTO_SCAN_GAP: Duration = Duration::from_secs(30);
 const FETCH_PINNED: Duration = Duration::from_secs(5 * 60);
 const FETCH_OTHERS: Duration = Duration::from_secs(30 * 60);
 
@@ -263,9 +272,11 @@ impl GritApp {
             cx.observe(&updater, |_, _, cx| cx.notify()),
             // Coming back to grit after working elsewhere: read the local changes again.
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
+                this.window_active = window.is_window_active();
+                if this.window_active {
                     this.refresh_selected(cx);
                     this.check_changes(cx);
+                    this.scan_if_due(cx);
                 }
             }),
             // Following the system: switch when the system does.
@@ -325,6 +336,9 @@ impl GritApp {
             status,
             updater,
             rescanning: false,
+            scanning: false,
+            scanned_at: Some(Instant::now()),
+            window_active: true,
             focus: cx.focus_handle(),
             changed: Rc::default(),
             counts: Rc::default(),
@@ -704,11 +718,18 @@ impl GritApp {
 
     /// Wakes every minute to fetch the repos whose time has come: pinned
     /// ones every 5 minutes, the rest every 30. The first look is right
-    /// away, so repos not fetched for a while catch up at start.
+    /// away, so repos not fetched for a while catch up at start. While the
+    /// window is in front, it also scans the repo list again.
     fn start_fetch_timer(&mut self, cx: &mut Context<Self>) {
         self._fetch_timer = Some(cx.spawn(async move |this, cx| {
             loop {
-                if this.update(cx, |this, cx| this.fetch_due(cx)).is_err() {
+                let woke = this.update(cx, |this, cx| {
+                    this.fetch_due(cx);
+                    if this.window_active {
+                        this.scan_if_due(cx);
+                    }
+                });
+                if woke.is_err() {
                     return;
                 }
                 cx.background_executor().timer(FETCH_LOOK).await;
@@ -822,16 +843,41 @@ impl GritApp {
         .detach();
     }
 
-    /// Scans every group's folder again and reads every repo's worktrees
-    /// again, for repos and worktrees added or removed on disk.
+    /// Scans the repo list again on its own, when the window comes to the
+    /// front and every minute while it is there, unless it did a moment ago.
+    fn scan_if_due(&mut self, cx: &mut Context<Self>) {
+        if self
+            .scanned_at
+            .is_none_or(|at| at.elapsed() >= AUTO_SCAN_GAP)
+        {
+            self.scan(false, cx);
+        }
+    }
+
+    /// The refresh button: scans the repo list again and says what it found.
     fn rescan(&mut self, cx: &mut Context<Self>) {
-        if self.rescanning {
+        self.scan(true, cx);
+    }
+
+    /// Scans every group's folder again and reads every repo's worktrees
+    /// again, for repos and worktrees added or removed on disk. `manual` is
+    /// the refresh button: it spins and the status bar says what was found.
+    /// A scan of its own stays quiet and leaves the list alone when nothing
+    /// changed, and its result is dropped if the user changed the list while
+    /// it ran.
+    fn scan(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.scanning {
             return;
         }
-        self.rescanning = true;
-        self.status = Some("Scanning the repo folders again…".into());
-        cx.notify();
-        let mut library = self.library.clone();
+        self.scanning = true;
+        self.scanned_at = Some(Instant::now());
+        if manual {
+            self.rescanning = true;
+            self.status = Some("Scanning the repo folders again…".into());
+            cx.notify();
+        }
+        let start = self.library.clone();
+        let mut library = start.clone();
         let task = cx.background_spawn(async move {
             let dropped = library.rescan();
             let found = read_folders(all_repos(&library));
@@ -840,17 +886,45 @@ impl GritApp {
         cx.spawn(async move |this, cx| {
             let (library, dropped, found) = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.scanning = false;
                 this.rescanning = false;
+                let worktrees: HashMap<_, _> = found.worktrees.into_iter().collect();
+                let submodules: HashMap<_, _> = found.submodules.into_iter().collect();
+                if !manual
+                    && (this.library != start
+                        || (library == start
+                            && worktrees == this.worktrees
+                            && submodules == this.submodules))
+                {
+                    return;
+                }
+                // An open worktree whose folder is gone: its repo opens
+                // instead. Found before the new list has forgotten it.
+                let gone_worktree = this
+                    .selected
+                    .clone()
+                    .filter(|open| !open.is_dir())
+                    .and_then(|open| this.main_of(&open).filter(|main| *main != open))
+                    .filter(|main| main.is_dir());
+                if let Some(open) = this.selected.clone()
+                    && gone_worktree.is_some()
+                {
+                    this.views.remove(&open);
+                }
                 let repos = all_repos(&library).len();
                 let before = all_repos(&this.library);
+                let changed = library != this.library;
                 this.library = library;
                 this.close_gone(before);
-                this.worktrees = found.worktrees.into_iter().collect();
-                this.submodules = found.submodules.into_iter().collect();
-                let mut messages = vec![format!(
-                    "{repos} repo{} tracked",
-                    if repos == 1 { "" } else { "s" }
-                )];
+                this.worktrees = worktrees;
+                this.submodules = submodules;
+                let mut messages = Vec::new();
+                if manual {
+                    messages.push(format!(
+                        "{repos} repo{} tracked",
+                        if repos == 1 { "" } else { "s" }
+                    ));
+                }
                 if !dropped.is_empty() {
                     let names: Vec<String> = dropped.iter().map(|p| folder_name(p)).collect();
                     messages.push(format!(
@@ -858,12 +932,20 @@ impl GritApp {
                         names.join(", ")
                     ));
                 }
-                if let Err(err) = this.library.save(&this.library_file) {
+                if (manual || changed)
+                    && let Err(err) = this.library.save(&this.library_file)
+                {
                     messages.push(format!("Cannot save the repo list: {err:#}"));
                 }
-                this.status = Some(messages.join(" · ").into());
+                if !messages.is_empty() {
+                    this.status = Some(messages.join(" · ").into());
+                }
                 this.rebuild_tree(cx);
-                this.refresh_selected(cx);
+                if let Some(main) = gone_worktree {
+                    this.open_folder(&main, cx);
+                } else if manual {
+                    this.refresh_selected(cx);
+                }
                 this.check_changes(cx);
             });
         })
