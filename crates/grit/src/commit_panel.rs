@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
@@ -17,11 +18,13 @@ use grit_core::diff::{self, ChangeKind, CommitDetails};
 use grit_core::preview;
 
 use crate::diff_view::{DiffView, PathLayout, PreviewFile, diff_title, file_row, tint_header};
-use crate::file_menu::file_items;
+use crate::file_menu::{DiffTool, file_items};
 
 pub enum CommitPanelEvent {
     /// Show the commits that changed this file.
     ShowHistory(String),
+    /// Compare these two versions in the user's diff tool.
+    DiffTool(preview::Versions),
 }
 
 pub struct CommitPanel {
@@ -204,6 +207,22 @@ impl CommitPanel {
     }
 
     fn on_files_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        if keys.key == "d"
+            && (keys.modifiers.control || keys.modifiers.platform)
+            && !keys.modifiers.alt
+            && !keys.modifiers.shift
+        {
+            cx.stop_propagation();
+            let file = self
+                .selected_file
+                .and_then(|ix| self.details.as_ref()?.files.get(ix))
+                .filter(|file| !file.submodule);
+            if let Some(file) = file {
+                cx.emit(CommitPanelEvent::DiffTool(preview::commit_versions(file)));
+            }
+            return;
+        }
         let len = self.details.as_ref().map_or(0, |d| d.files.len());
         let page = nav::page(&self.files_scroll, len);
         let Some(next) = nav::step(&event.keystroke.key, self.selected_file, len, page) else {
@@ -250,8 +269,19 @@ impl CommitPanel {
                 .context_menu({
                     let (repo, path, panel) = (self.repo.clone(), file.path.clone(), panel.clone());
                     let versions = preview::commit_versions(file);
+                    let submodule = file.submodule;
                     move |menu, _, _| {
                         let (path, panel) = (path.clone(), panel.clone());
+                        let diff_panel = panel.clone();
+                        let diff_versions = versions.clone();
+                        let diff: Option<DiffTool> = (!submodule).then(|| {
+                            Rc::new(move |_: &mut Window, cx: &mut App| {
+                                let versions = diff_versions.clone();
+                                let _ = diff_panel.update(cx, |_, cx| {
+                                    cx.emit(CommitPanelEvent::DiffTool(versions))
+                                });
+                            }) as DiffTool
+                        });
                         file_items(
                             menu,
                             repo.clone(),
@@ -263,6 +293,7 @@ impl CommitPanel {
                                     cx.emit(CommitPanelEvent::ShowHistory(path))
                                 });
                             },
+                            diff,
                         )
                     }
                 })

@@ -35,10 +35,11 @@ use grit_core::ObjectId;
 use grit_core::branch::ResetMode;
 use grit_core::file_history::{self, FileCommit};
 use grit_core::pick::Picks;
+use grit_core::preview::Versions;
 use grit_core::repo::{self, CommitRow, CopyText, RefKind, Scope};
 use grit_core::search::{self, Query};
 use grit_core::watch::{self, GitWatcher, WorkWatcher};
-use grit_core::{branch, cleanup, remote, stash, submodule};
+use grit_core::{branch, cleanup, diff_tool, remote, stash, submodule};
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::ci::{self, Ci};
@@ -771,6 +772,7 @@ impl RepoView {
                     ChangesEvent::Stash { paths, shown } => {
                         this.open_stash_files_dialog(paths.clone(), shown.clone(), window, cx)
                     }
+                    ChangesEvent::DiffTool(versions) => this.open_diff_tool(versions.clone(), cx),
                 },
             ));
             self._subscriptions.push(cx.subscribe(
@@ -778,6 +780,9 @@ impl RepoView {
                 |this, _, event: &CommitPanelEvent, cx| match event {
                     CommitPanelEvent::ShowHistory(path) => {
                         this.show_file_history(path.clone(), false, cx)
+                    }
+                    CommitPanelEvent::DiffTool(versions) => {
+                        this.open_diff_tool(versions.clone(), cx)
                     }
                 },
             ));
@@ -2805,6 +2810,24 @@ impl RepoView {
 
     /// Shows the commits that changed path, a file or a `folder`, in the
     /// Commits tab, newest first.
+    /// Opens a change in the user's diff tool. Git waits for the tool to
+    /// close, so this runs on its own and only says something if it fails.
+    fn open_diff_tool(&mut self, versions: Versions, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let task = cx.background_spawn(async move {
+            diff_tool::open(&path, &versions).map_err(|e| format!("{e:#}"))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(err) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some((err.into(), true));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn show_file_history(&mut self, path: String, folder: bool, cx: &mut Context<Self>) {
         self.page = Page::Commits;
         self.page_settled = true;

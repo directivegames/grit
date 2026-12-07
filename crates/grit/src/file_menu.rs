@@ -1,7 +1,9 @@
 //! The part of a file's right-click menu that both file lists share: its
-//! history, opening it, finding it on disk, and copying its path.
+//! history, opening it, comparing it in the diff tool, finding it on disk,
+//! and copying its path.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -9,14 +11,19 @@ use grit_core::preview::{self, Versions};
 
 use crate::diff_view::open_file;
 
-/// Adds Show history, Open, Show in Explorer (Finder) and Copy path for
-/// `path` in `repo`. `versions` says which version Open opens.
+/// Opens a change in the user's diff tool, from a file's right-click menu.
+pub type DiffTool = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Adds Show history, Open, Open in diff tool (when `diff` is given), Show
+/// in Explorer (Finder) and Copy path for `path` in `repo`. `versions` says
+/// which version Open opens.
 pub fn file_items(
     menu: PopupMenu,
     repo: PathBuf,
     path: String,
     versions: Versions,
     show_history: impl Fn(&mut Window, &mut App) + 'static,
+    diff: Option<DiffTool>,
 ) -> PopupMenu {
     let reveal_file = preview::work_file(&repo, &path);
     let copy_repo = repo.clone();
@@ -26,15 +33,23 @@ pub fn file_items(
     } else {
         "Show in Explorer"
     };
-    menu.item(
-        PopupMenuItem::new("Show history").on_click(move |_, window, cx| show_history(window, cx)),
-    )
-    .separator()
-    .item(
-        PopupMenuItem::new("Open")
-            .on_click(move |_, _, cx| open_file(open_repo.clone(), versions.clone(), cx)),
-    )
-    .item(PopupMenuItem::new(reveal).on_click(move |_, _, cx| {
+    let menu = menu
+        .item(
+            PopupMenuItem::new("Show history")
+                .on_click(move |_, window, cx| show_history(window, cx)),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new("Open")
+                .on_click(move |_, _, cx| open_file(open_repo.clone(), versions.clone(), cx)),
+        );
+    let menu = match diff {
+        Some(diff) => menu.item(
+            PopupMenuItem::new("Open in diff tool").on_click(move |_, window, cx| diff(window, cx)),
+        ),
+        None => menu,
+    };
+    menu.item(PopupMenuItem::new(reveal).on_click(move |_, _, cx| {
         // A deleted file is not there to point at: open its folder.
         if reveal_file.exists() {
             cx.reveal_path(&reveal_file);

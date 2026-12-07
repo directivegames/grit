@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -46,6 +47,8 @@ pub enum ChangesEvent {
     Stash { paths: Vec<String>, shown: String },
     /// Stash all the local changes.
     StashAll,
+    /// Compare these two versions in the user's diff tool.
+    DiffTool(preview::Versions),
 }
 
 /// A way to resolve conflicted files.
@@ -849,16 +852,23 @@ impl ChangesPanel {
                             ),
                         );
                     }
+                    let versions = preview::local_versions(&menu_entry, side == Side::Staged);
+                    let (diff_panel, diff_versions) = (history_panel.clone(), versions.clone());
                     file_items(
                         menu.separator(),
                         menu_repo.clone(),
                         path,
-                        preview::local_versions(&menu_entry, side == Side::Staged),
+                        versions,
                         move |_, cx| {
                             let path = history_path.clone();
                             let _ = history_panel
                                 .update(cx, |_, cx| cx.emit(ChangesEvent::ShowHistory(path)));
                         },
+                        Some(Rc::new(move |_, cx| {
+                            let versions = diff_versions.clone();
+                            let _ = diff_panel
+                                .update(cx, |_, cx| cx.emit(ChangesEvent::DiffTool(versions)));
+                        })),
                     )
                 })
                 .child(div().flex_1())
@@ -1081,6 +1091,16 @@ impl ChangesPanel {
                 cx.stop_propagation();
                 if let Some((side, path)) = self.selected.clone() {
                     self.copy_paths(side, &path, cx);
+                }
+                return;
+            }
+            "d" if command && !keys.modifiers.alt && !keys.modifiers.shift => {
+                cx.stop_propagation();
+                if let Some((side, path)) = self.selected.clone()
+                    && let Some(entry) = self.entry(side, &path)
+                {
+                    let versions = preview::local_versions(&entry, side == Side::Staged);
+                    cx.emit(ChangesEvent::DiffTool(versions));
                 }
                 return;
             }

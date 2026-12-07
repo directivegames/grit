@@ -5,6 +5,7 @@ pub mod ci;
 pub mod cleanup;
 pub mod conflict;
 pub mod diff;
+pub mod diff_tool;
 pub mod file_history;
 pub mod files;
 pub mod graph;

@@ -593,6 +593,7 @@ impl FilesPanel {
                                     let _ = panel
                                         .update(cx, |_, cx| cx.emit(FilesEvent::ShowHistory(path)));
                                 },
+                                None,
                             )
                         }
                     })
