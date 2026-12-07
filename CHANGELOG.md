@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.13 (2026-12-07)
+
+- The Repos and Pinned lists keep themselves up to date. Repos and worktrees you add or delete outside grit show up or go when you come back to grit, and every minute while it is in front. If the worktree you have open is deleted, its repo opens instead.
+
 ## 0.7.12 (2026-12-07)
 
 - Copy the paths of several files in Local changes: pick them and choose Copy N paths in the right-click menu, or press Ctrl+C (Cmd+C on macOS).
