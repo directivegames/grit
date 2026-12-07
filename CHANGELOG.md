@@ -3,6 +3,11 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.15 (2026-12-07)
+
+- A line with a spinner under the header says the diff tool is opening while it starts.
+- The Pinned list is sorted by name, folders first, as the Repos tab is, instead of in the order things were pinned.
+
 ## 0.7.14 (2026-12-07)
 
 - Press Ctrl+D (Cmd+D on macOS), or right-click a file and choose Open in diff tool, to compare it in your own diff tool. This works in Local changes and in a commit's files. grit uses the tool set in git (`diff.tool`), or else one it finds on your computer, such as p4merge, WinMerge, Beyond Compare, VS Code or FileMerge.
