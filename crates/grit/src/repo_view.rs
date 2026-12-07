@@ -318,6 +318,8 @@ const MAX_COMMITS: usize = 200_000;
 const ROW_HEIGHT: f32 = 26.;
 /// How long a notice that a write worked stays under the header.
 const NOTICE_TIME: Duration = Duration::from_secs(5);
+/// The longest the line saying a diff tool is opening stays.
+const OPENING_TIME: Duration = Duration::from_secs(20);
 
 /// How often an open repo's CI status is read while its checks run, how
 /// long after a push it is read that often, and how soon a git change may
@@ -422,6 +424,12 @@ pub struct RepoView {
     notice: Option<(SharedString, bool)>,
     /// Hides a notice that says a write worked. Errors stay until closed.
     _notice_timer: Option<Task<()>>,
+    /// Says a diff tool is on its way, with a spinner.
+    opening: Option<SharedString>,
+    /// Counts the diff tools opened, so an old one does not hide a new one's line.
+    opening_id: u64,
+    /// Hides `opening` if the tool never takes the focus.
+    _opening_timer: Option<Task<()>>,
     /// The remote's web page; `None` while unknown or when there is none.
     web_url: Option<String>,
     _web_task: Task<()>,
@@ -574,6 +582,9 @@ impl RepoView {
             _remote_task: None,
             notice: None,
             _notice_timer: None,
+            opening: None,
+            opening_id: 0,
+            _opening_timer: None,
             web_url: None,
             _web_task: web_task,
             on_show: true,
@@ -755,6 +766,13 @@ impl RepoView {
 
     fn ensure_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes.is_none() {
+            // The diff tool took the focus, so it is open.
+            self._subscriptions
+                .push(cx.observe_window_activation(window, |this, window, cx| {
+                    if !window.is_window_active() {
+                        this.done_opening(this.opening_id, cx);
+                    }
+                }));
             let changes = cx.new(|cx| ChangesPanel::new(self.path.clone(), window, cx));
             self._subscriptions.push(cx.subscribe_in(
                 &changes,
@@ -2183,6 +2201,25 @@ impl RepoView {
     }
 
     /// The result of the last fetch, pull or push, under the header.
+    /// The line that says a diff tool is opening.
+    fn render_opening(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let text = self.opening.clone()?;
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .px_4()
+                .py_1()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .border_b_1()
+                .border_color(theme.border)
+                .child(Spinner::new().small())
+                .child(text),
+        )
+    }
+
     fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (text, is_error) = self.notice.clone()?;
         let theme = cx.theme();
@@ -2808,26 +2845,53 @@ impl RepoView {
         cx.notify();
     }
 
-    /// Shows the commits that changed path, a file or a `folder`, in the
-    /// Commits tab, newest first.
-    /// Opens a change in the user's diff tool. Git waits for the tool to
-    /// close, so this runs on its own and only says something if it fails.
+    /// Opens a change in the user's diff tool. A tool can take seconds to
+    /// start, so a line under the header says it is on its way until grit
+    /// loses the focus to the tool, git ends, or [`OPENING_TIME`] passes.
+    /// Git waits for the tool to close, so this runs on its own.
     fn open_diff_tool(&mut self, versions: Versions, cx: &mut Context<Self>) {
+        let name = versions
+            .after
+            .as_ref()
+            .or(versions.before.as_ref())
+            .map(|v| v.path().rsplit('/').next().unwrap_or_default().to_string())
+            .unwrap_or_default();
+        self.opening_id += 1;
+        let id = self.opening_id;
+        self.opening = Some(format!("Opening {name} in the diff tool…").into());
+        self._opening_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPENING_TIME).await;
+            let _ = this.update(cx, |this, cx| this.done_opening(id, cx));
+        }));
+        cx.notify();
         let path = self.path.clone();
         let task = cx.background_spawn(async move {
             diff_tool::open(&path, &versions).map_err(|e| format!("{e:#}"))
         });
         cx.spawn(async move |this, cx| {
-            if let Err(err) = task.await {
-                let _ = this.update(cx, |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.done_opening(id, cx);
+                if let Err(err) = result {
                     this.notice = Some((err.into(), true));
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
 
+    /// Takes away the line that says diff tool `id` is opening, unless a
+    /// newer one replaced it.
+    fn done_opening(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.opening_id == id && self.opening.take().is_some() {
+            self._opening_timer = None;
+            cx.notify();
+        }
+    }
+
+    /// Shows the commits that changed path, a file or a `folder`, in the
+    /// Commits tab, newest first.
     fn show_file_history(&mut self, path: String, folder: bool, cx: &mut Context<Self>) {
         self.page = Page::Commits;
         self.page_settled = true;
@@ -4221,6 +4285,7 @@ impl Render for RepoView {
             .size_full()
             .on_drop(cx.listener(|this, _: &GraphDrag, _, cx| this.save_graph_width(cx)))
             .child(skin::frame_bar(Part::Header, self.render_header(cx), cx))
+            .children(self.render_opening(cx))
             .children(self.render_notice(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
