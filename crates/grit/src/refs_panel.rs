@@ -796,6 +796,12 @@ impl Render for RefsPanel {
                     Some(head) => format!("Merge {name} into {head}…"),
                     None => format!("Merge {name}…"),
                 };
+                // Copy name, for branches.
+                let copy_name = |name: String| {
+                    PopupMenuItem::new("Copy name").on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+                    })
+                };
                 // An event made from one name, for the menu items below.
                 let with = |name: &str, make: fn(String) -> RefsEvent| {
                     let name = name.to_string();
@@ -934,6 +940,7 @@ impl Render for RefsPanel {
                                 }),
                             ));
                         }
+                        menu = menu.separator().item(copy_name(name.clone()));
                         if !*is_head {
                             menu = menu.separator().item(item(
                                 format!("Delete {name}…"),
@@ -966,6 +973,9 @@ impl Render for RefsPanel {
                             with(name, RefsEvent::NewWorktree),
                         ))
                         .item(show_only(Scope::branch(&full, true)))
+                        .separator()
+                        .item(copy_name(full.clone()))
+                        .separator()
                         .item(item(format!("Delete {full}…"), {
                             let (r, n) = (remote.clone(), name.clone());
                             Rc::new(move || RefsEvent::DeleteRemoteBranch {

@@ -2137,6 +2137,11 @@ impl GritApp {
                     cx.open_with_system(&reveal);
                 }));
             }
+            // The name the row shows, such as a worktree's.
+            let name = entry.item().label.to_string();
+            menu = menu.item(PopupMenuItem::new("Copy name").on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+            }));
             if let Node::WorkFolder {
                 kind: kind @ (FolderKind::Main | FolderKind::Linked),
                 missing,

@@ -44,10 +44,14 @@ pub fn page(scroll: &UniformListScrollHandle, len: usize) -> usize {
 /// Gives a tree the list keys: Up and Down stop at the ends instead of
 /// wrapping around, and Page Up, Page Down, Home and End work as they do in
 /// every other list. `filter` is the box above the tree: Up on the top row
-/// goes back to it.
+/// goes back to it. The keys are left alone while focus is elsewhere inside,
+/// such as in a row's right-click menu, so they move through that instead.
 pub fn tree_keys(el: Div, tree: &Entity<TreeState>, filter: Option<FocusHandle>) -> Div {
     let (up, down, keys) = (tree.downgrade(), tree.downgrade(), tree.downgrade());
     el.capture_action(move |_: &SelectUp, window, cx| {
+        if !tree_focused(&up, window, cx) {
+            return;
+        }
         cx.stop_propagation();
         let at_top = up
             .upgrade()
@@ -57,13 +61,17 @@ pub fn tree_keys(el: Div, tree: &Entity<TreeState>, filter: Option<FocusHandle>)
             _ => move_tree(&up, "up", cx),
         }
     })
-    .capture_action(move |_: &SelectDown, _, cx| {
+    .capture_action(move |_: &SelectDown, window, cx| {
+        if !tree_focused(&down, window, cx) {
+            return;
+        }
         cx.stop_propagation();
         move_tree(&down, "down", cx);
     })
-    .on_key_down(move |event, _, cx| {
+    .on_key_down(move |event, window, cx| {
         let key = event.keystroke.key.as_str();
-        if matches!(key, "pageup" | "pagedown" | "home" | "end") {
+        if matches!(key, "pageup" | "pagedown" | "home" | "end") && tree_focused(&keys, window, cx)
+        {
             cx.stop_propagation();
             move_tree(&keys, key, cx);
         }
@@ -114,6 +122,12 @@ fn enter_tree(
     });
     let handle = tree.read(cx).focus_handle(cx);
     window.focus(&handle, cx);
+}
+
+/// Whether the tree itself has focus, not something inside it.
+fn tree_focused(tree: &WeakEntity<TreeState>, window: &Window, cx: &App) -> bool {
+    tree.upgrade()
+        .is_some_and(|tree| tree.read(cx).focus_handle(cx).is_focused(window))
 }
 
 fn move_tree(tree: &WeakEntity<TreeState>, key: &str, cx: &mut App) {

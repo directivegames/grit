@@ -28,7 +28,7 @@ use crate::confirm::{Question, confirm, describe_files};
 use crate::diff_view::{
     DiffEvent, DiffView, Parts, PathLayout, PreviewFile, diff_title, file_row, tint_header,
 };
-use crate::file_menu::file_items;
+use crate::file_menu::{self, file_items};
 use crate::nav;
 use crate::zoom::upx;
 
@@ -835,10 +835,19 @@ impl ChangesPanel {
                                 this.stash_marked(cx);
                             });
                         }));
-                    // History, Open, Show in Explorer and Copy path are for
-                    // one file.
+                    // History, Open and Show in Explorer are for one file;
+                    // the picked files can only have their paths copied.
                     if menu_count > 1 {
-                        return menu;
+                        let (copy_panel, copy_path) = (panel.clone(), path.clone());
+                        return menu.separator().item(
+                            PopupMenuItem::new(format!("Copy {menu_count} paths")).on_click(
+                                move |_, _, cx| {
+                                    let _ = copy_panel.update(cx, |this, cx| {
+                                        this.copy_paths(side, &copy_path, cx)
+                                    });
+                                },
+                            ),
+                        );
                     }
                     file_items(
                         menu.separator(),
@@ -879,6 +888,12 @@ impl ChangesPanel {
                 .into_any_element()
             })
             .collect()
+    }
+
+    /// Copies the full path of the file at `path`, or of the picked files it
+    /// is one of, one per line.
+    fn copy_paths(&self, side: Side, path: &str, cx: &mut App) {
+        file_menu::copy_paths(&self.repo, &self.targets(side, path), cx);
     }
 
     /// Stages or unstages the file at `path`, with the files picked with it.
@@ -1041,7 +1056,8 @@ impl ChangesPanel {
 
     /// Up and down walk the unstaged files, then the staged ones, as one
     /// list. Enter stages or unstages the picked files, Delete
-    /// discards them, and Ctrl+A (Cmd+A) picks every file on their side.
+    /// discards them, Ctrl+A (Cmd+A) picks every file on their side, and
+    /// Ctrl+C (Cmd+C) copies their paths.
     fn on_list_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -1059,6 +1075,13 @@ impl ChangesPanel {
             "delete" | "backspace" => {
                 cx.stop_propagation();
                 self.discard_marked(window, cx);
+                return;
+            }
+            "c" if command && !keys.modifiers.alt && !keys.modifiers.shift => {
+                cx.stop_propagation();
+                if let Some((side, path)) = self.selected.clone() {
+                    self.copy_paths(side, &path, cx);
+                }
                 return;
             }
             "a" if command => {

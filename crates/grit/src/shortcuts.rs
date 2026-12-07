@@ -43,6 +43,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Arrows, Page Up/Down, Home, End",
                 "Move through the list you clicked last",
             ),
+            (
+                "Up, Down, Enter, Esc",
+                "Move through a right-click menu, run the item, close it",
+            ),
         ],
     ),
     (
@@ -58,6 +62,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Enter", "Stage or unstage the picked files"),
             ("Delete", "Discard or remove what is picked (asks first)"),
+            ("Ctrl+C", "Copy the picked files' paths"),
             ("Ctrl+Enter", "Commit"),
         ],
     ),
