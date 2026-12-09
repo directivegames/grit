@@ -92,6 +92,8 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 
 ## Not done yet
 
+Known bugs from the December 2026 review are in [code-review.md](code-review.md).
+
 - Graph: moving lanes left when a column frees up, and colours that follow a branch name rather than a lane.
 - Side-by-side diff, word-level highlights, horizontal scroll for long diff lines.
 - Diff against another parent of a merge commit.
