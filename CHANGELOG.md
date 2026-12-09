@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.7.16 (2026-12-09)
+
+- The app shows its name as Grit: in the window title, menus, the update banner, the Start menu, Add or Remove Programs, Task Manager and the macOS menu bar. File and folder names stay `grit`.
+
 ## 0.7.15 (2026-12-07)
 
 - A line with a spinner under the header says the diff tool is opening while it starts.
