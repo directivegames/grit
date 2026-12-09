@@ -1607,7 +1607,7 @@ impl RepoView {
                     Question {
                         title: format!("Drop stash@{{{index}}}?").into(),
                         body: format!(
-                            "Deletes the stash \"{message}\" and the changes in it. This cannot be undone in grit."
+                            "Deletes the stash \"{message}\" and the changes in it. This cannot be undone in Grit."
                         )
                         .into(),
                         ok: "Drop".into(),

@@ -1263,7 +1263,7 @@ impl GritApp {
         let app = cx.entity().downgrade();
         confirm(
             Question {
-                title: format!("Remove {name} from grit?").into(),
+                title: format!("Remove {name} from Grit?").into(),
                 body: format!(
                     "Takes {what} off the list. Nothing is deleted: the files stay on disk, and you can drop the folder here again to add it back."
                 )
@@ -2262,7 +2262,7 @@ impl GritApp {
             let app = app.clone();
             menu.separator()
                 .item(
-                    PopupMenuItem::new("Remove from grit…").on_click(move |_, window, cx| {
+                    PopupMenuItem::new("Remove from Grit…").on_click(move |_, window, cx| {
                         let _ = app.update(cx, |app, cx| app.ask_remove(path.clone(), window, cx));
                     }),
                 )
@@ -2360,8 +2360,8 @@ impl Render for GritApp {
         // grit's own title bar, in place of the system's: the app's name and
         // the folder open on the right. Drag it to move the window.
         let title = match &self.selected {
-            Some(path) => format!("grit  ·  {}", path.display()),
-            None => "grit".to_string(),
+            Some(path) => format!("Grit  ·  {}", path.display()),
+            None => "Grit".to_string(),
         };
         // Under a skin the bar is clear, over the skin's picture.
         let skinned = background.is_some();

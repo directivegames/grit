@@ -1,4 +1,4 @@
-grit @VERSION@ for macOS
+Grit @VERSION@ for macOS
 
 A git GUI that keeps every tracked repo and its worktrees on the left and
 the selected one on the right. Needs macOS 11 or later and git (the Xcode

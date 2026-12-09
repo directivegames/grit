@@ -180,7 +180,7 @@ impl Render for Updater {
                 .text_color(theme.muted_foreground)
                 .child("Checking for updates…"),
             State::Available(release) => {
-                let row = row.child(format!("grit {} is available", release.version));
+                let row = row.child(format!("Grit {} is available", release.version));
                 match &self.target {
                     Ok(_) => row.child(
                         Button::new("update-install")
@@ -210,10 +210,10 @@ impl Render for Updater {
             } => {
                 let pct = (done * 100).checked_div(*total).unwrap_or(0);
                 row.text_color(theme.muted_foreground)
-                    .child(format!("Downloading grit {}… {pct}%", release.version))
+                    .child(format!("Downloading Grit {}… {pct}%", release.version))
             }
             State::Ready(release) => row
-                .child(format!("grit {} is ready", release.version))
+                .child(format!("Grit {} is ready", release.version))
                 .child(
                     Button::new("update-restart")
                         .label("Restart to update")

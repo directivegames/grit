@@ -1,14 +1,14 @@
-<img src="crates/grit/resources/grit.png" width="96" alt="grit icon">
+<img src="crates/grit/resources/grit.png" width="96" alt="Grit icon">
 
-# grit
+# Grit
 
 A fast desktop git client for people who work in many repos and worktrees at once. All your repos, worktrees and submodules sit in one list on the left; the one you pick opens on the right. Runs on Windows and macOS.
 
-![grit showing a repo's commit graph, with the repo list on the left and a commit's diff below](docs/images/history.png)
+![Grit showing a repo's commit graph, with the repo list on the left and a commit's diff below](docs/images/history.png)
 
 ## Highlights
 
-- **Every repo in one window.** Repos, worktrees and submodules sit in one list, each marked when it has local changes or commits to pull and push. grit fetches them all in the background, so the counts stay current.
+- **Every repo in one window.** Repos, worktrees and submodules sit in one list, each marked when it has local changes or commits to pull and push. Grit fetches them all in the background, so the counts stay current.
 - **Fast on big repos.** git work runs off the UI thread, the history streams in as it is read, and long lists draw only the rows on screen.
 - **Stage what you mean.** Stage, unstage or discard whole files, single hunks, or the lines you click.
 - **CI at a glance.** Each repo in the list shows whether GitHub's checks on its branch passed, failed or are still running, using the GitHub sign-in you already have.
@@ -25,29 +25,29 @@ Download from the [releases page](https://github.com/directivegames/grit/release
 - **Windows 10 or 11:** `grit-<version>-windows-x64-setup.exe`
 - **macOS 11 or later:** `grit-<version>-macos-universal.dmg`
 
-grit needs [git](https://git-scm.com) on your PATH.
+Grit needs [git](https://git-scm.com) on your PATH.
 
-The builds are not signed yet, so the first start shows a warning. On Windows, choose **More info**, then **Run anyway**. On macOS, open grit once, then choose **Open Anyway** in **System Settings › Privacy & Security**. Only do this for grit from the releases page.
+The builds are not signed yet, so the first start shows a warning. On Windows, choose **More info**, then **Run anyway**. On macOS, open Grit once, then choose **Open Anyway** in **System Settings › Privacy & Security**. Only do this for Grit from the releases page.
 
 ## Getting started
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of the row means its branch has 2 commits to pull and 1 to push. The list keeps itself up to date: when you come back to grit, and every minute while it is in front, it scans the folders again, so repos and worktrees you add or delete elsewhere show up or go on their own. The refresh button above the list does the same at once and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS), **Copy name**, and **Pin**, which puts the repo or folder on the **Pinned** tab. grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
+A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of the row means its branch has 2 commits to pull and 1 to push. The list keeps itself up to date: when you come back to Grit, and every minute while it is in front, it scans the folders again, so repos and worktrees you add or delete elsewhere show up or go on their own. The refresh button above the list does the same at once and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from Grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS), **Copy name**, and **Pin**, which puts the repo or folder on the **Pinned** tab. Grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
 
 ## What you can do
 
 ### Many repos at once
 
 - **Repo list:** every repo, worktree and submodule in one tree, with `*` for local changes and `2↓ 1↑` for commits to pull and push. Pin the ones you use most to the **Pinned** tab. Ctrl+P jumps to a repo by name, and Ctrl+Tab goes back to the one before.
-- **CI status:** a tick, a cross or a dot after a repo's name says whether the checks on its branch passed, failed or are still running on GitHub. It is the commit you last fetched from the branch's upstream, so commits you have not pushed don't count. The CI button in the header lists the checks: failed and running jobs first, then passed jobs folded under their workflow, then skipped jobs. Each shows how long it took. Click a workflow or a job to open its page in your browser. The keys work too: Up and Down move, Enter opens, Right and Left open and fold a workflow, and Esc closes the list. grit reads every repo's status every 5 minutes, and the open repo's every 20 seconds while its checks run or just after you push. It uses the GitHub sign-in you already have: `gh auth login`, or the one git keeps for HTTPS (Git Credential Manager, the macOS keychain). It never asks for one, and with none, nothing shows. GitHub and GitHub Enterprise only.
+- **CI status:** a tick, a cross or a dot after a repo's name says whether the checks on its branch passed, failed or are still running on GitHub. It is the commit you last fetched from the branch's upstream, so commits you have not pushed don't count. The CI button in the header lists the checks: failed and running jobs first, then passed jobs folded under their workflow, then skipped jobs. Each shows how long it took. Click a workflow or a job to open its page in your browser. The keys work too: Up and Down move, Enter opens, Right and Left open and fold a workflow, and Esc closes the list. Grit reads every repo's status every 5 minutes, and the open repo's every 20 seconds while its checks run or just after you push. It uses the GitHub sign-in you already have: `gh auth login`, or the one git keeps for HTTPS (Git Credential Manager, the macOS keychain). It never asks for one, and with none, nothing shows. GitHub and GitHub Enterprise only.
 - **Worktrees:** right-click a repo or worktree for **New worktree…**, or a branch in the left column for **New worktree for…**. Right-click a worktree to lock, unlock or remove it; removing deletes its folder but keeps the branch. **Prune worktrees** forgets ones whose folder is gone.
 - **Submodules:** open them like any repo, as you do worktrees; add, update, sync or remove them. A submodule joins the repo list when you double-click it in the refs tree, and stays until you hide it: hover its row and click the eye, or right-click it. The repo filter finds every submodule.
 
 ### History
 
 - **History:** every branch's commits with a graph. Click a commit to see its files and diffs.
-- **One branch:** the picker at the left of the search box over the commits shows every branch, the current branch, or one branch you pick (type to find it). Or right-click a branch in the refs tree for Show only this branch. grit remembers it for each repo.
+- **One branch:** the picker at the left of the search box over the commits shows every branch, the current branch, or one branch you pick (type to find it). Or right-click a branch in the refs tree for Show only this branch. Grit remembers it for each repo.
 - **Search:** the box over the commits finds them by message, author, email or hash, and the list shows only those. Turn on **Changes** to find the commits that add or remove a piece of text instead (`git log -S`), which takes longer on a big repo. Enter or Down goes to the results, Esc goes back to every commit.
 - **Commit actions:** right-click a commit to cherry-pick or revert it, reset the current branch to it (Soft, Mixed or Hard), check it out, or copy its hash or message.
 - **Copy commits:** pick several commits with Ctrl-click or Shift-click (Shift+Up and Shift+Down work too), then press Ctrl+C to copy each one's full hash and whole message, with a line of dashes between commits. Right-click them to copy only the hashes.
@@ -69,9 +69,9 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 
 ### Branches and remotes
 
-- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Right-click a branch for **Copy name**. Double-click a branch to check it out; if another worktree already has it checked out, that worktree opens instead. Click a branch to see its commits; clicking the checked-out branch keeps Local changes in view while there are any. When you check out a branch or come back to a repo, grit shows Local changes if there are any, else Commits.
-- **Remotes:** Fetch, Pull, Rebase and Push in the header. grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it. Each remote's default branch has a `default` tag. A clone knows it; for a remote you added yourself, run `git remote set-head <remote> --auto` once.
-- **Clean up merged branches:** the Clean up button in the header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; it starts on your fork's `upstream` default branch if you have one, else the remote's own. Every branch starts ticked; untick the ones to keep (Up and Down move in the list, Enter or Space ticks and unticks), and tick the box under the list to delete your local copies too. The dialog stays open until git is done, and shows git's message if it fails. Branches checked out in a worktree are never listed. Drag the dialog's bottom-right corner to make it bigger; grit remembers the size. Branches merged with squash or rebase are not found.
+- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Right-click a branch for **Copy name**. Double-click a branch to check it out; if another worktree already has it checked out, that worktree opens instead. Click a branch to see its commits; clicking the checked-out branch keeps Local changes in view while there are any. When you check out a branch or come back to a repo, Grit shows Local changes if there are any, else Commits.
+- **Remotes:** Fetch, Pull, Rebase and Push in the header. Grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it. Each remote's default branch has a `default` tag. A clone knows it; for a remote you added yourself, run `git remote set-head <remote> --auto` once.
+- **Clean up merged branches:** the Clean up button in the header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; it starts on your fork's `upstream` default branch if you have one, else the remote's own. Every branch starts ticked; untick the ones to keep (Up and Down move in the list, Enter or Space ticks and unticks), and tick the box under the list to delete your local copies too. The dialog stays open until git is done, and shows git's message if it fails. Branches checked out in a worktree are never listed. Drag the dialog's bottom-right corner to make it bigger; Grit remembers the size. Branches merged with squash or rebase are not found.
 
 ![The Clean up dialog listing ten merged branches on origin, each ticked, with when it was merged and the merge commit](docs/images/cleanup.png)
 
@@ -88,15 +88,15 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 ### Make it yours
 
 - **Themes:** the palette button picks one of 20 themes, including GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and Neon.
-- **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.
+- **Skins:** a skin adds a background picture, glowing frames, stickers and live text such as the branch name. Put a skin's folder in `skins` next to Grit's repo list and pick it under Skins in the theme list. To make one, see [docs/skins.md](docs/skins.md). Right-click a skin in the list to open its folder.
 
-![The theme list open over grit](docs/images/themes.png)
+![The theme list open over Grit](docs/images/themes.png)
 
-grit asks before anything that is hard to undo, including pushes.
+Grit asks before anything that is hard to undo, including pushes.
 
 ## Keyboard shortcuts
 
-The panel that has the keys has a tinted header, and its selected row is blue; selected rows elsewhere are grey. On macOS, use ⌘ for Ctrl, except Ctrl+Tab and Ctrl+`. Ctrl+/ shows this list in grit, and a button with a shortcut shows it in its tooltip.
+The panel that has the keys has a tinted header, and its selected row is blue; selected rows elsewhere are grey. On macOS, use ⌘ for Ctrl, except Ctrl+Tab and Ctrl+`. Ctrl+/ shows this list in Grit, and a button with a shortcut shows it in its tooltip.
 
 | Keys | What it does |
 | --- | --- |
@@ -128,11 +128,11 @@ In the terminal, Ctrl+Left, Ctrl+Right, Ctrl+P, Ctrl+F, Ctrl+Tab and F5 go to th
 
 ## Updates
 
-grit checks for a new release when it starts and every 5 minutes after, and shows an **Update** button when there is one. Or run `grit --update`.
+Grit checks for a new release when it starts and every 5 minutes after, and shows an **Update** button when there is one. Or run `grit --update`.
 
 ## Data
 
-Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The GitHub token grit uses for CI status stays in memory and is never saved. grit changes a repo only when you ask it to.
+Your repo list and settings live in `%APPDATA%\grit\` on Windows and `~/Library/Application Support/grit/` on macOS. The GitHub token Grit uses for CI status stays in memory and is never saved. Grit changes a repo only when you ask it to.
 
 ## Not there yet
 

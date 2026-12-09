@@ -34,18 +34,18 @@
 
 [Setup]
 AppId={{351F3F1B-F46E-4422-96C7-53A0D42D3C03}
-AppName=grit
+AppName=Grit
 AppVersion={#Version}
-AppVerName=grit {#Version}
-AppPublisher=grit
+AppVerName=Grit {#Version}
+AppPublisher=Grit
 AppPublisherURL=https://github.com/directivegames/grit
 AppSupportURL=https://github.com/directivegames/grit/issues
 AppUpdatesURL=https://github.com/directivegames/grit/releases
 VersionInfoVersion={#FileVersion}
-VersionInfoProductName=grit
-VersionInfoDescription=grit Setup
+VersionInfoProductName=Grit
+VersionInfoDescription=Grit Setup
 DefaultDirName={autopf}\grit
-DefaultGroupName=grit
+DefaultGroupName=Grit
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 ; Just me by default; the first page offers all users.
@@ -58,11 +58,11 @@ OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
 SetupIconFile=..\..\crates\grit\resources\grit.ico
 UninstallDisplayIcon={app}\{#Exe}
-UninstallDisplayName=grit
+UninstallDisplayName=Grit
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-; Close a running grit before replacing it.
+; Close a running Grit before replacing it.
 CloseApplications=yes
 CloseApplicationsFilter={#Exe}
 RestartApplications=no
@@ -74,12 +74,18 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 Source: "{#Source}\{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; Shortcuts from before the name was Grit. Windows would keep their
+; lowercase name when they are written again.
+Type: files; Name: "{autoprograms}\grit.lnk"
+Type: files; Name: "{autodesktop}\grit.lnk"
+
 [Icons]
-Name: "{autoprograms}\grit"; Filename: "{app}\{#Exe}"
-Name: "{autodesktop}\grit"; Filename: "{app}\{#Exe}"; Tasks: desktopicon
+Name: "{autoprograms}\Grit"; Filename: "{app}\{#Exe}"
+Name: "{autodesktop}\Grit"; Filename: "{app}\{#Exe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#Exe}"; Description: "Start grit"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#Exe}"; Description: "Start Grit"; Flags: postinstall nowait skipifsilent
 ; After an update from the app (silent, /RELAUNCH=yes).
 Filename: "{app}\{#Exe}"; Flags: nowait runasoriginaluser; Check: Relaunch
 

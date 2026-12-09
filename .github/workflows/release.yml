@@ -268,14 +268,14 @@ jobs:
           - **Windows** (x64, Windows 10/11): `grit-@VERSION@-windows-x64-setup.exe`: installs for you only (no administrator rights needed) or for all users, with a Start menu entry and an uninstaller.
           - **macOS** (Apple silicon and Intel, macOS 11+): `grit-@VERSION@-macos-universal.dmg`: open it and drag `grit.app` to Applications.
 
-          grit needs git on PATH. The builds are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first start. `README.txt` (on the disk image, and in the install folder) explains how to open them anyway. `SHA256SUMS.txt` lists the checksums.
+          Grit needs git on PATH. The builds are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first start. `README.txt` (on the disk image, and in the install folder) explains how to open them anyway. `SHA256SUMS.txt` lists the checksums.
           EOF
           # The heredoc is quoted (the Markdown has backticks); fill in the
           # version afterwards.
           sed -i "s/@VERSION@/${TAG#v}/g" notes.md
           gh release create "$TAG" dist/*.exe dist/*.dmg dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --title "grit ${TAG#v}" \
+            --title "Grit ${TAG#v}" \
             --notes-file notes.md \
             --generate-notes \
             "${prerelease[@]}"

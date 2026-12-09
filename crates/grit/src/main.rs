@@ -36,7 +36,7 @@ use grit_core::settings::Settings;
 
 const USAGE: &str = "Usage: grit [<folder>...]
 
-Opens grit. Each folder is added like a dropped one: a repo, a linked
+Opens Grit. Each folder is added like a dropped one: a repo, a linked
 worktree (adds its repo), or a folder that is scanned for repos.
 
   -V, --version  print the version
@@ -80,7 +80,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(prefs::window_bounds(cx)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(format!("grit {}", env!("CARGO_PKG_VERSION")).into()),
+                    title: Some(format!("Grit {}", env!("CARGO_PKG_VERSION")).into()),
                     ..TitleBar::title_bar_options()
                 }),
                 ..TitleBar::window_options()
@@ -88,7 +88,7 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| app::GritApp::new(window, cx))
             })
-            .expect("cannot open the grit window");
+            .expect("cannot open the Grit window");
         });
 }
 
