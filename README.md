@@ -27,7 +27,7 @@ Download from the [releases page](https://github.com/directivegames/grit/release
 
 Grit needs [git](https://git-scm.com) on your PATH.
 
-The builds are not signed yet, so the first start shows a warning. On Windows, choose **More info**, then **Run anyway**. On macOS, open Grit once, then choose **Open Anyway** in **System Settings › Privacy & Security**. Only do this for Grit from the releases page.
+The Mac app is signed by Directive Games and notarized by Apple. The Windows build is not signed yet, so its first start shows a warning: choose **More info**, then **Run anyway**. Only do this for Grit from the releases page.
 
 ## Getting started
 

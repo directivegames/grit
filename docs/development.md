@@ -75,7 +75,7 @@ Results on 2026-12-02 (Windows, release build):
 - Windows: `grit-<version>-windows-x64-setup.exe`. Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`); `--no-installer` stops after staging `grit.exe`.
 - macOS: `grit-<version>-macos-<arch>.dmg`, from `platform/macos/bundle.sh`, for Apple silicon only.
 
-The builds are not code-signed (macOS: ad hoc), so SmartScreen and Gatekeeper warn on first start; the `README.txt` in each package says how to open them anyway.
+The macOS app is signed with Directive Games Limited's Developer ID, with the hardened runtime, and notarized: `cargo xtask dist` sends the app and then the disk image to Apple's notary service and staples the tickets to both. The release workflow takes the certificate and the notary account from organization secrets shared with this repository: `APPLE_CERTIFICATE` (the `.p12`, base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`. A tag fails without them, and every signed build is checked for the team's signature, the hardened runtime and the stapled tickets. To sign a local build the same way, set `SIGN_IDENTITY` to the identity's full name, and the three notary variables to notarize it. The Windows build is not code-signed, so SmartScreen warns on first start; its `README.txt` says how to open it anyway.
 
 ### App icon
 

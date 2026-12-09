@@ -97,7 +97,7 @@ Fork shows the repository manager and a repo's details on separate screens. To m
 - Diff against another parent of a merge commit.
 - Preview: marking the changed parts of a Markdown or HTML page, and a file's history across every branch rather than HEAD.
 - Terminal: selecting and copying text with the mouse, clickable links, more than one terminal per work folder.
-- Code signing (Windows Authenticode, macOS Developer ID and notarization).
+- Code signing on Windows (Authenticode). macOS builds are signed with a Developer ID and notarized.
 - A menu or setting to check for updates on request or turn the check off.
 - CI status: GitLab and other hosts, marks on each commit in the history and each branch in the refs tree, and a setting to turn it off.
 - Skins: panels of their own, such as a list of the most used branches, and a way to load a new skin without starting grit again.

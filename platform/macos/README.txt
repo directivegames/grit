@@ -13,8 +13,5 @@ Getting started
 
 The repo list is saved in ~/Library/Application Support/grit/library.json.
 
-The builds are not signed with a Developer ID or notarized, so macOS
-blocks them the first time. Try to open grit.app once, then choose "Open
-Anyway" in System Settings > Privacy & Security, if you trust where the
-download came from. Or, in Terminal:
-  xattr -dr com.apple.quarantine /Applications/grit.app
+grit.app is signed by Directive Games Limited and notarized by Apple, so
+it opens without a warning.

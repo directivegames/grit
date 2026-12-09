@@ -9,8 +9,12 @@
 #
 # The tag must match `version` in Cargo.toml ([workspace.package]), and
 # CHANGELOG.md must have a section for it: it becomes the release notes. A
-# tag with a hyphen (v0.2.0-beta.1) makes a pre-release. Builds are not
-# code-signed (macOS: ad hoc).
+# tag with a hyphen (v0.2.0-beta.1) makes a pre-release. Windows builds
+# are not code-signed. The macOS app is signed with Directive Games'
+# Developer ID and notarized, from the organization secrets
+# APPLE_CERTIFICATE (base64), APPLE_CERTIFICATE_PASSWORD, APPLE_TEAM_ID,
+# APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD. A tag fails without them; other
+# builds without them are signed ad hoc.
 #
 # Before uploading, each job smoke-tests the build as a user installs it
 # (the setup exe silently, the app from the disk image): `--version`, the
@@ -196,6 +200,10 @@ jobs:
   macos:
     name: macOS disk image
     runs-on: macos-latest
+    env:
+      # Directive Games Limited's Apple team, which signs the macOS app:
+      # an organization secret, with the certificate.
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v7
       - name: Rust toolchain (Apple silicon)
@@ -207,6 +215,36 @@ jobs:
       - name: Check the tag matches the version
         if: startsWith(github.ref, 'refs/tags/v')
         run: bash .github/scripts/check-version.sh "${GITHUB_REF_NAME#v}"
+      - name: Signing certificate
+        # Directive Games' Developer ID, the same certificate periscope and
+        # the Genesys apps use. macOS ties Screen Recording and Accessibility to its
+        # team, so every release keeps the user's permissions.
+        env:
+          P12: ${{ secrets.APPLE_CERTIFICATE }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::a release needs the APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD and APPLE_TEAM_ID secrets"
+              exit 1
+            fi
+            echo "::warning::no signing certificate: the app is signed ad hoc"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/signing.p12"
+          security find-identity -v -p codesigning "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n "s/.*\"\(Developer ID Application: .*($APPLE_TEAM_ID)\)\"/\1/p" | head -n 1)
+          test -n "$identity"
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Restore the dependency cache
         id: cache
         uses: actions/cache/restore@v6
@@ -221,8 +259,18 @@ jobs:
             target/debug
           key: release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: release-${{ runner.os }}-
+      # The notary account is set on this step alone, so no other step can
+      # read it. A build signed with the certificate must be notarized too.
       - name: Build the disk image
-        run: cargo xtask dist
+        run: |
+          if [[ -n "$SIGN_IDENTITY" && ( -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" ) ]]; then
+            echo "::error::a signed build needs the APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD secrets to be notarized"
+            exit 1
+          fi
+          cargo xtask dist
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
       - name: Save the dependency cache
         if: github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -242,6 +290,18 @@ jobs:
           # Apple silicon only.
           test "$(lipo -archs "$app/Contents/MacOS/grit")" = arm64
           codesign --verify --strict --deep --verbose=2 "$app"
+          codesign -d -r- "$app"
+          # A signed build, as every release is, must carry the team's
+          # Developer ID, or every update would be a new app to macOS, and be
+          # notarized, or Gatekeeper would refuse to open it.
+          if [[ -n "$SIGN_IDENTITY" ]]; then
+            codesign -d -r- "$app" 2>&1 | grep -q "certificate leaf\[subject.OU\] = \"\?$APPLE_TEAM_ID\"\?"
+            codesign -d --verbose=2 "$app" 2>&1 | grep -q 'Runtime Version'
+            spctl --assess --type execute --verbose=2 "$app" 2>&1 | tee /dev/stderr | grep -q 'source=Notarized Developer ID'
+            xcrun stapler validate "$app"
+            xcrun stapler validate target/dist/grit-*-macos-*.dmg
+            spctl --assess --type open --context context:primary-signature --verbose=2 target/dist/grit-*-macos-*.dmg
+          fi
           plutil -p "$app/Contents/Info.plist"
           "$app/Contents/MacOS/grit" --version
       - name: Smoke test (install from the disk image, version, start)
@@ -342,7 +402,7 @@ jobs:
           - **Windows** (x64, Windows 10/11): `grit-@VERSION@-windows-x64-setup.exe`: installs for you only (no administrator rights needed) or for all users, with a Start menu entry and an uninstaller.
           - **macOS** (Apple silicon, macOS 11+): `grit-@VERSION@-macos-arm64.dmg`: open it and drag `grit.app` to Applications.
 
-          Grit needs git on PATH. The builds are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first start. `README.txt` (on the disk image, and in the install folder) explains how to open them anyway. `SHA256SUMS.txt` lists the checksums.
+          Grit needs git on PATH. The macOS app is signed by Directive Games and notarized by Apple. The Windows build is not code-signed, so SmartScreen warns on first start; `README.txt` in the install folder explains how to open it anyway. `SHA256SUMS.txt` lists the checksums.
           EOF
           # The heredoc is quoted (the Markdown has backticks); fill in the
           # version afterwards.
