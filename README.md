@@ -23,7 +23,7 @@ A fast desktop git client for people who work in many repos and worktrees at onc
 Download from the [releases page](https://github.com/directivegames/grit/releases/latest):
 
 - **Windows 10 or 11:** `grit-<version>-windows-x64-setup.exe`
-- **macOS 11 or later:** `grit-<version>-macos-universal.dmg`
+- **macOS 11 or later, on Apple silicon** (Intel Macs are not supported): `grit-<version>-macos-arm64.dmg`
 
 Grit needs [git](https://git-scm.com) on your PATH.
 

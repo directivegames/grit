@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## Unreleased
+
+- The macOS version is for Apple silicon only: Intel Macs are no longer supported. The disk image is now `grit-VERSION-macos-arm64.dmg`, and Macs with Apple silicon update to it as before.
+
 ## 0.7.16 (2026-12-09)
 
 - The app shows its name as Grit: in the window title, menus, the update banner, the Start menu, Add or Remove Programs, Task Manager and the macOS menu bar. File and folder names stay `grit`.

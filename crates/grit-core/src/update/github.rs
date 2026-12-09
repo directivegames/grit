@@ -28,9 +28,11 @@ pub struct Asset {
 pub fn asset_suffixes() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {
-            &["-macos-universal.dmg", "-macos-arm64.dmg"]
+            // Releases up to 0.7.16 had one disk image for Apple silicon
+            // and Intel; later ones are for Apple silicon only.
+            &["-macos-arm64.dmg", "-macos-universal.dmg"]
         } else {
-            &["-macos-universal.dmg", "-macos-x86_64.dmg"]
+            &["-macos-universal.dmg"]
         }
     } else if cfg!(target_arch = "aarch64") {
         &["-windows-arm64-setup.exe"]

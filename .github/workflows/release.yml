@@ -17,12 +17,35 @@
 # app started on this checkout, which must add it to its repo list and keep
 # running, and a self-update to the latest release (`--update`, skipped
 # until there is one). The screenshots are kept as smoke-* artifacts.
+#
+# Compiling the dependencies is most of each build, so runs on master save
+# them in a cache, one per Cargo.lock, and releases start from it. A tag
+# can only read caches made on master, never ones from pull requests or other
+# tags, so a release builds only on what master built.
 
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    # On master, builds and smoke-tests packaging changes and saves the
+    # dependency cache that releases start from (tags ignore these paths).
+    branches: [master]
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/**
+      - platform/**
+      - xtask/**
+      - crates/grit/build.rs
+      - crates/grit/resources/**
+      - crates/grit/src/main.rs
+      - crates/grit/src/updater.rs
+      - crates/grit-core/src/update/**
+      - Cargo.toml
+      - Cargo.lock
+  # Keeps that cache from expiring (GitHub drops caches unused for a week).
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
   # Build and smoke-test (no release) pull requests that change packaging.
   pull_request:
@@ -71,8 +94,31 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --yes --no-progress
           }
+      - name: Restore the dependency cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/dist/build
+            target/debug
+          key: release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ runner.os }}-
       - name: Build the installer
         run: cargo xtask dist
+      - name: Save the dependency cache
+        if: github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/dist/build
+            target/debug
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Smoke test (install, version, start, uninstall)
         shell: bash
         env:
@@ -152,21 +198,45 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Rust toolchain (Apple silicon + Intel)
+      - name: Rust toolchain (Apple silicon)
         run: |
           rustup update stable --no-self-update
           rustup default stable
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add aarch64-apple-darwin
           rustc --version
       - name: Check the tag matches the version
         if: startsWith(github.ref, 'refs/tags/v')
         run: bash .github/scripts/check-version.sh "${GITHUB_REF_NAME#v}"
+      - name: Restore the dependency cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/aarch64-apple-darwin
+            target/debug
+          key: release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ runner.os }}-
       - name: Build the disk image
-        run: cargo xtask dist --universal
+        run: cargo xtask dist
+      - name: Save the dependency cache
+        if: github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/aarch64-apple-darwin
+            target/debug
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Check the bundle
         run: |
           app=target/macos/grit.app
-          lipo -archs "$app/Contents/MacOS/grit"
+          # Apple silicon only.
+          test "$(lipo -archs "$app/Contents/MacOS/grit")" = arm64
           codesign --verify --strict --deep --verbose=2 "$app"
           plutil -p "$app/Contents/Info.plist"
           "$app/Contents/MacOS/grit" --version
@@ -266,7 +336,7 @@ jobs:
           ### Downloads
 
           - **Windows** (x64, Windows 10/11): `grit-@VERSION@-windows-x64-setup.exe`: installs for you only (no administrator rights needed) or for all users, with a Start menu entry and an uninstaller.
-          - **macOS** (Apple silicon and Intel, macOS 11+): `grit-@VERSION@-macos-universal.dmg`: open it and drag `grit.app` to Applications.
+          - **macOS** (Apple silicon, macOS 11+): `grit-@VERSION@-macos-arm64.dmg`: open it and drag `grit.app` to Applications.
 
           Grit needs git on PATH. The builds are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first start. `README.txt` (on the disk image, and in the install folder) explains how to open them anyway. `SHA256SUMS.txt` lists the checksums.
           EOF

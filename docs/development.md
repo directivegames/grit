@@ -73,7 +73,7 @@ Results on 2026-12-02 (Windows, release build):
 `cargo xtask dist` builds the installer for the platform it runs on, in `target/dist/`:
 
 - Windows: `grit-<version>-windows-x64-setup.exe`. Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`); `--no-installer` stops after staging `grit.exe`.
-- macOS: `grit-<version>-macos-<arch>.dmg`, from `platform/macos/bundle.sh`. `--universal` builds for Apple silicon and Intel.
+- macOS: `grit-<version>-macos-<arch>.dmg`, from `platform/macos/bundle.sh`, for Apple silicon only.
 
 The builds are not code-signed (macOS: ad hoc), so SmartScreen and Gatekeeper warn on first start; the `README.txt` in each package says how to open them anyway.
 
@@ -89,7 +89,7 @@ python -c "from PIL import Image; icon = Image.open('grit.png'); icon.save('grit
 ## GitHub Actions
 
 - `ci.yml`, on every pull request and push to `master`: `cargo fmt --check`, then clippy with warnings as errors and the tests, on Windows and macOS.
-- `release.yml`, on a `v*` tag (and by hand, or on pull requests that touch packaging): builds both packages and smoke-tests them as a user installs them: `--version`, the app started on the checkout, a self-update to the latest release, and on Windows the uninstaller. For a tag it then publishes a GitHub release with `SHA256SUMS.txt` and the notes from `CHANGELOG.md`. A tag with a hyphen (`v0.2.0-beta.1`) makes a pre-release.
+- `release.yml`, on a `v*` tag (and by hand, or on pull requests that touch packaging): builds both packages and smoke-tests them as a user installs them: `--version`, the app started on the checkout, a self-update to the latest release, and on Windows the uninstaller. For a tag it then publishes a GitHub release with `SHA256SUMS.txt` and the notes from `CHANGELOG.md`. A tag with a hyphen (`v0.2.0-beta.1`) makes a pre-release. Compiled dependencies come from a cache that runs on master save (on a push that changes packaging or `Cargo.lock`, and every Monday so it does not expire); a tag can only read caches made on master. If a release seems slow, check that the last master run of the Release workflow saved one, or start it from Actions on master.
 
 ## Releasing
 
