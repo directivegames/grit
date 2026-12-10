@@ -8,6 +8,10 @@ The release workflow fails if the section is missing.
 - The Mac app is signed by Directive Games and notarized by Apple, so it opens without a warning.
 - The macOS version is for Apple silicon only: Intel Macs are no longer supported. The disk image is now `grit-VERSION-macos-arm64.dmg`, and Macs with Apple silicon update to it as before.
 
+## 0.7.17 (2026-12-10)
+
+- A cancelled CI check, such as one a newer push replaced, no longer counts as a failure. The repo shows a tick or a dot if nothing else failed, and the CI list folds cancelled jobs with the skipped ones.
+
 ## 0.7.16 (2026-12-09)
 
 - The app shows its name as Grit: in the window title, menus, the update banner, the Start menu, Add or Remove Programs, Task Manager and the macOS menu bar. File and folder names stay `grit`.
