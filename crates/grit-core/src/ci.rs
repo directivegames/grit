@@ -68,10 +68,11 @@ impl Check {
         Some((end - started).max(0))
     }
 
-    /// The check did not run, as when its `if:` was false. GitHub counts
-    /// it as passed.
+    /// The check did not run to the end: skipped, as when its `if:` was
+    /// false, or cancelled, as when a newer push replaced its run. It counts
+    /// as neither passed nor failed.
     pub fn skipped(&self) -> bool {
-        self.note.as_deref() == Some("skipped")
+        matches!(self.note.as_deref(), Some("skipped" | "cancelled"))
     }
 }
 
@@ -502,6 +503,24 @@ fn status_of(rollup: &Value) -> Option<Status> {
     let total = contexts["totalCount"]
         .as_u64()
         .map_or(checks.len(), |n| n as usize);
+    // GitHub counts a cancelled check as failed. With every check at hand,
+    // only a real failure fails the commit.
+    let state = if state == State::Failed
+        && checks.len() >= total
+        && !checks.iter().any(|c| c.state == State::Failed)
+    {
+        if checks.iter().all(Check::skipped) {
+            // Nothing ran to the end: nothing to say.
+            return None;
+        }
+        if checks.iter().any(|c| c.state == State::Running) {
+            State::Running
+        } else {
+            State::Passed
+        }
+    } else {
+        state
+    };
     Some(Status {
         state,
         checks,
@@ -518,7 +537,8 @@ fn check_of(node: &Value) -> Option<Check> {
                     "SUCCESS" => (State::Passed, None),
                     "NEUTRAL" => (State::Passed, Some("neutral")),
                     "SKIPPED" => (State::Passed, Some("skipped")),
-                    "CANCELLED" => (State::Failed, Some("cancelled")),
+                    // Not a failure: set aside with the skipped ones.
+                    "CANCELLED" => (State::Passed, Some("cancelled")),
                     "TIMED_OUT" => (State::Failed, Some("timed out")),
                     "ACTION_REQUIRED" => (State::Failed, Some("action required")),
                     _ => (State::Failed, None),
@@ -766,6 +786,46 @@ mod tests {
         let build = &found[2].as_ref().unwrap().checks[0];
         assert_eq!(build.duration(ten + 90), Some(90));
         assert_eq!(first.checks[3].duration(ten), None);
+    }
+
+    #[test]
+    fn a_cancelled_check_is_set_aside_not_failed() {
+        let run = |name: &str, status: &str, conclusion: &str| {
+            format!(
+                r#"{{"__typename":"CheckRun","name":"{name}","status":"{status}","conclusion":{conclusion},"detailsUrl":null,"checkSuite":null}}"#
+            )
+        };
+        let rollup = |checks: &[String], total: usize| {
+            format!(
+                r#"{{"object":{{"statusCheckRollup":{{"state":"FAILURE","contexts":{{"totalCount":{total},"nodes":[{}]}}}}}}}}"#,
+                checks.join(",")
+            )
+        };
+        let cancelled = run("Old", "COMPLETED", r#""CANCELLED""#);
+        let passed = run("Format", "COMPLETED", r#""SUCCESS""#);
+        let running = run("Tests", "IN_PROGRESS", "null");
+        let failed = run("Lint", "COMPLETED", r#""FAILURE""#);
+        let reply = format!(
+            r#"{{"data":{{"r0":{},"r1":{},"r2":{},"r3":{},"r4":{}}}}}"#,
+            rollup(&[cancelled.clone(), passed.clone()], 2),
+            rollup(&[cancelled.clone(), running], 2),
+            rollup(&[cancelled.clone(), failed], 2),
+            rollup(std::slice::from_ref(&cancelled), 1),
+            // Not every check came back: GitHub's word stands.
+            rollup(&[cancelled, passed], 3),
+        );
+        let found = parse(&reply, 5).unwrap();
+        let state = |i: usize| found[i].as_ref().map(|s| s.state);
+        assert_eq!(state(0), Some(State::Passed));
+        assert_eq!(state(1), Some(State::Running));
+        assert_eq!(state(2), Some(State::Failed));
+        assert_eq!(state(3), None);
+        assert_eq!(state(4), Some(State::Failed));
+        let first = found[0].as_ref().unwrap();
+        assert!(first.checks[0].skipped());
+        assert_eq!(first.count(State::Failed), 0);
+        assert_eq!(first.count(State::Passed), 1);
+        assert_eq!(first.groups().skipped, [0]);
     }
 
     #[test]

@@ -4291,6 +4291,21 @@ impl Render for RepoView {
     }
 }
 
+/// The folded row of checks that did not run to the end: `2 skipped`,
+/// `1 cancelled`, or `2 skipped, 1 cancelled`.
+fn skipped_label(status: &grit_core::ci::Status, count: usize) -> String {
+    let cancelled = status
+        .checks
+        .iter()
+        .filter(|c| c.note.as_deref() == Some("cancelled"))
+        .count();
+    match (count - cancelled.min(count), cancelled) {
+        (skipped, 0) => format!("{skipped} skipped"),
+        (0, cancelled) => format!("{cancelled} cancelled"),
+        (skipped, cancelled) => format!("{skipped} skipped, {cancelled} cancelled"),
+    }
+}
+
 /// The list under the CI button, drawn from `rows` (see `Status::rows`):
 /// failed and running checks first, then the passed ones folded under their
 /// workflow, then the skipped ones folded at the bottom. `cursor` is the row
@@ -4349,7 +4364,7 @@ fn ci_list(
                 let skipped = check.skipped();
                 let icon = match check.note.as_deref() {
                     Some("queued") => Some("icons/clock.svg"),
-                    Some("skipped") => None,
+                    Some("skipped" | "cancelled") => None,
                     _ => Some(ci::icon(check.state)),
                 };
                 let mut detail: Vec<String> = Vec::new();
@@ -4413,7 +4428,7 @@ fn ci_list(
                 .text_color(muted)
                 .child(chevron(*open))
                 .child(Icon::empty().path("icons/skip-forward.svg").small())
-                .child(format!("{count} skipped"))
+                .child(skipped_label(status, *count))
                 .into_any_element(),
         }
     });
