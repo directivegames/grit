@@ -1054,9 +1054,19 @@ impl Render for RefsPanel {
                 Some(self.filter.focus_handle(cx)),
             )
             // Delete (Cmd+Backspace on macOS) asks to delete or remove the
-            // selected ref, as its menu does.
+            // selected ref, as its menu does. Ctrl+C (Cmd+C) copies a
+            // branch's name, as Copy name does.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let keys = &event.keystroke;
+                let m = &keys.modifiers;
+                if keys.key == "c" && (m.control || m.platform) && !m.alt && !m.shift {
+                    let id = this.tree.read(cx).selected_item().map(|i| i.id.clone());
+                    if let Some(name) = id.and_then(|id| this.nodes.get(&id)).and_then(copy_text) {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(ClipboardItem::new_string(name));
+                    }
+                    return;
+                }
                 if keys.key != "delete" && !(keys.key == "backspace" && keys.modifiers.platform) {
                     return;
                 }
@@ -1068,6 +1078,15 @@ impl Render for RefsPanel {
             }))
             .child(body),
         )
+    }
+}
+
+/// What Ctrl+C copies on a row: the name its menu's Copy name copies.
+fn copy_text(node: &Node) -> Option<String> {
+    match node {
+        Node::Branch { name, .. } => Some(name.clone()),
+        Node::RemoteBranch { remote, name, .. } => Some(format!("{remote}/{name}")),
+        _ => None,
     }
 }
 

@@ -50,6 +50,13 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Repos and refs",
+        &[(
+            "Ctrl+C",
+            "Copy the picked repo's, worktree's or branch's name",
+        )],
+    ),
+    (
         "Changes",
         &[
             (

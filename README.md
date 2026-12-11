@@ -33,7 +33,7 @@ The Mac app is signed by Directive Games and notarized by Apple. The Windows bui
 
 Drop a repo on the window to add it, or drop any folder to add every repo inside it. You can also pass folders on the command line: `grit D:\code`.
 
-A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of the row means its branch has 2 commits to pull and 1 to push. The list keeps itself up to date: when you come back to Grit, and every minute while it is in front, it scans the folders again, so repos and worktrees you add or delete elsewhere show up or go on their own. The refresh button above the list does the same at once and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from Grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS), **Copy name**, and **Pin**, which puts the repo or folder on the **Pinned** tab. Grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
+A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of the row means its branch has 2 commits to pull and 1 to push. The list keeps itself up to date: when you come back to Grit, and every minute while it is in front, it scans the folders again, so repos and worktrees you add or delete elsewhere show up or go on their own. The refresh button above the list does the same at once and drops repos that no longer exist. To take a repo or folder off the list, right-click it and choose **Remove from Grit**, or press Delete. Nothing on disk is deleted. The same menu has **Show in Explorer** (Finder on macOS), **Copy name** (Ctrl+C does the same), and **Pin**, which puts the repo or folder on the **Pinned** tab. Grit opens the repo you had open last when it starts, with the window and panels where you left them. The title bar at the top shows the folder that is open.
 
 ## What you can do
 
@@ -69,7 +69,7 @@ A `*` after a name means the repo has local changes. `2↓ 1↑` at the end of t
 
 ### Branches and remotes
 
-- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Right-click a branch for **Copy name**. Double-click a branch to check it out; if another worktree already has it checked out, that worktree opens instead. Click a branch to see its commits; clicking the checked-out branch keeps Local changes in view while there are any. When you check out a branch or come back to a repo, Grit shows Local changes if there are any, else Commits.
+- **Branches and tags:** check out, merge, create, rename, push and delete from the left column. Right-click a branch for **Copy name**, or pick it and press Ctrl+C. Double-click a branch to check it out; if another worktree already has it checked out, that worktree opens instead. Click a branch to see its commits; clicking the checked-out branch keeps Local changes in view while there are any. When you check out a branch or come back to a repo, Grit shows Local changes if there are any, else Commits.
 - **Remotes:** Fetch, Pull, Rebase and Push in the header. Grit also fetches every repo in the list by itself: pinned repos every 5 minutes, the others every 30. It never asks for a password then; a remote that needs one waits for your own Fetch. Right-click **Remotes** to add one, or a remote to edit or remove it. Each remote's default branch has a `default` tag. A clone knows it; for a remote you added yourself, run `git remote set-head <remote> --auto` once.
 - **Clean up merged branches:** the Clean up button in the header, or right-click a remote, lists the remote's branches that are already merged, with when each was merged and the commit that did it. Pick the remote to delete from and the branch to compare against; it starts on your fork's `upstream` default branch if you have one, else the remote's own. Every branch starts ticked; untick the ones to keep (Up and Down move in the list, Enter or Space ticks and unticks), and tick the box under the list to delete your local copies too. The dialog stays open until git is done, and shows git's message if it fails. Branches checked out in a worktree are never listed. Drag the dialog's bottom-right corner to make it bigger; Grit remembers the size. Branches merged with squash or rebase are not found.
 
@@ -113,7 +113,7 @@ The panel that has the keys has a tinted header, and its selected row is blue; s
 | Enter | Stage or unstage the picked files |
 | Delete | Discard the picked files, or remove the picked repo, branch, tag, remote or stash (asks first) |
 | Ctrl+Enter | Commit |
-| Ctrl+C | Copy the picked commits' hashes and messages in the commit list, or the picked files' paths in Local changes |
+| Ctrl+C | Copy the picked commits' hashes and messages in the commit list, the picked files' paths in Local changes, or the name of the picked repo, worktree or branch in the repo list or refs |
 | Ctrl+D | Compare the file in your diff tool, in Local changes or a commit's files |
 | Ctrl+Shift+B | Show every branch in the commit list, or only the current one |
 | F5 | Read the repo again |

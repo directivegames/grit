@@ -2296,8 +2296,19 @@ impl GritApp {
                     Some(self.filter.focus_handle(cx)),
                 )
                 // Delete (Cmd+Backspace on macOS) removes the row from the list.
+                // Ctrl+C (Cmd+C) copies its name, as Copy name does.
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let keys = &event.keystroke;
+                    let m = &keys.modifiers;
+                    if keys.key == "c" && (m.control || m.platform) && !m.alt && !m.shift {
+                        let tree = this.tree.read(cx);
+                        if let Some(name) = tree.selected_item().map(|item| item.label.to_string())
+                        {
+                            cx.stop_propagation();
+                            cx.write_to_clipboard(ClipboardItem::new_string(name));
+                        }
+                        return;
+                    }
                     let delete = keys.key == "delete"
                         || (keys.key == "backspace" && keys.modifiers.platform);
                     if !delete {
