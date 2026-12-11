@@ -3,7 +3,7 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
-## Unreleased
+## 0.8.0 (2026-12-11)
 
 - The Mac app is signed by Directive Games and notarized by Apple, so it opens without a warning.
 - The macOS version is for Apple silicon only: Intel Macs are no longer supported. The disk image is now `grit-VERSION-macos-arm64.dmg`, and Macs with Apple silicon update to it as before.
