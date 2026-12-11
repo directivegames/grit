@@ -25,7 +25,6 @@ pub mod stash;
 pub mod stats;
 pub mod status;
 pub mod submodule;
-pub mod update;
 pub mod watch;
 pub mod worktree;
 

@@ -56,7 +56,7 @@ fn main() {
                 return;
             }
             "--update" => {
-                if let Err(err) = grit_core::update::update_cli() {
+                if let Err(err) = dg_update::update_cli(&updater::SPEC) {
                     eprintln!("grit: {err}");
                     std::process::exit(1);
                 }

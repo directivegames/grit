@@ -13,6 +13,9 @@ repository = "https://github.com/directivegames/grit"
 anyhow = "1.0.105"
 gix = "0.91.0"
 grit-core = { path = "crates/grit-core" }
+# Updates and packaging, shared with periscope and model-viewer.
+dg-dist = "0.1.0"
+dg-update = "0.1.0"
 
 [profile.release]
 lto = "thin"

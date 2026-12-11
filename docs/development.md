@@ -107,9 +107,11 @@ git push origin v0.1.0
 
 ## Updates
 
-A release build asks GitHub for the latest release when it starts (`crates/grit-core/src/update`, `crates/grit/src/updater.rs`). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts grit again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
+A build made by `cargo xtask dist` asks GitHub for the latest release when it starts and every 5 minutes after (`crates/grit/src/updater.rs`). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** checks it again and installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts grit again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
+
+The updater and the packaging are the [`dg-update`](https://crates.io/crates/dg-update) and [`dg-dist`](https://crates.io/crates/dg-dist) crates of [dg-app-kit](https://github.com/directivegames/dg-app-kit), shared with periscope and model-viewer. `app-spec.rs` holds grit's release file names, bundle name and installer AppId, which installed copies look for. The kit's README says how to try a change to it here before it is published.
 
 The check calls the GitHub API without a token, so it only finds releases of a public repository.
 
-- `GRIT_CHECK_UPDATES=1` makes a debug build check too.
+- `GRIT_CHECK_UPDATES=1` makes another build check too: `cargo xtask dist` sets `GRIT_DIST` at build time, and only such builds check by themselves. A plain `cargo build --release` is a development build.
 - `GRIT_FAKE_VERSION=0.0.1` makes grit think it is older, to test an update against a real release.

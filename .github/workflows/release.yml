@@ -44,7 +44,7 @@ on:
       - crates/grit/resources/**
       - crates/grit/src/main.rs
       - crates/grit/src/updater.rs
-      - crates/grit-core/src/update/**
+      - app-spec.rs
       - Cargo.toml
       - Cargo.lock
   # Keeps that cache from expiring (GitHub drops caches unused for a week).
@@ -62,7 +62,7 @@ on:
       - crates/grit/resources/**
       - crates/grit/src/main.rs
       - crates/grit/src/updater.rs
-      - crates/grit-core/src/update/**
+      - app-spec.rs
       - Cargo.toml
       - Cargo.lock
 

@@ -1,19 +1,17 @@
-//! The update offer in the status bar. A release build asks GitHub for the
-//! latest release when it starts and every 5 minutes after; a newer one is
-//! offered, downloaded on request, and installed by a restart.
+//! The update offer in the status bar. A build made by `cargo xtask dist`
+//! asks GitHub for the latest release when it starts and every few minutes
+//! after; a newer one is offered, downloaded on request, and installed by a
+//! restart. Checking, downloading and installing are `dg-update`'s.
 
-use std::time::Duration;
-
+use dg_update::{Install, Release, Setup, Staged};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::*;
-use grit_core::update::github::Release;
-use grit_core::update::install::{self, Install};
-use grit_core::update::{self, check_now, current_version, download_and_install};
 
-/// How long between checks while grit runs.
-const RECHECK: Duration = Duration::from_secs(5 * 60);
+/// Grit as the updater knows it (`app-spec.rs`, shared with `cargo xtask
+/// dist`).
+pub const SPEC: dg_update::AppSpec = include!("../../../app-spec.rs");
 
 enum State {
     Idle,
@@ -24,8 +22,9 @@ enum State {
         done: u64,
         total: u64,
     },
-    /// Downloaded (Windows) or installed (macOS); a restart runs it.
-    Ready(Release),
+    /// Downloaded and checked; a restart installs it, after checking it
+    /// again.
+    Ready(Release, Staged),
     Failed(SharedString),
 }
 
@@ -34,20 +33,21 @@ pub struct Updater {
     /// The installed copy an update replaces, or why this one cannot update.
     target: Result<Install, String>,
     _task: Option<Task<()>>,
-    /// The checks every [`RECHECK`], apart from `_task` so they never cancel a download.
+    /// The checks every `SPEC.recheck`, apart from `_task` so they never
+    /// cancel a download.
     _recheck: Option<Task<()>>,
 }
 
 enum Progress {
     Bytes(u64, u64),
-    Done(Result<(), String>),
+    Done(Result<Staged, String>),
 }
 
 impl Updater {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let target = install::locate();
+        let target = dg_update::locate(&SPEC).map_err(|e| e.to_string());
         if let Ok(target) = &target {
-            install::cleanup(target);
+            dg_update::cleanup(&SPEC, target, &dg_update::user_downloads());
         }
         let mut this = Self {
             state: State::Idle,
@@ -55,23 +55,25 @@ impl Updater {
             _task: None,
             _recheck: None,
         };
-        // Development builds don't check, unless asked to for testing.
-        if !cfg!(debug_assertions) || std::env::var_os("GRIT_CHECK_UPDATES").is_some() {
+        // Only `cargo xtask dist` builds check, unless GRIT_CHECK_UPDATES asks
+        // another build to, for testing.
+        if SPEC.checks_enabled() {
             this.check(cx);
             this._recheck = Some(Self::recheck(cx));
         }
         this
     }
 
-    /// Asks GitHub again every [`RECHECK`], without showing that it does. A
+    /// Asks GitHub again every `SPEC.recheck`, without showing that it does. A
     /// newer release is offered only when nothing else is shown, or when an
     /// older one is offered; a download or a ready update is left alone.
     fn recheck(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
+            let every = SPEC.recheck.unwrap_or(dg_update::DEFAULT_RECHECK);
             loop {
-                cx.background_executor().timer(RECHECK).await;
+                cx.background_executor().timer(every).await;
                 let result = cx
-                    .background_spawn(async move { check_now(&current_version()) })
+                    .background_spawn(async move { dg_update::check(&SPEC) })
                     .await;
                 let alive = this.update(cx, |this, cx| {
                     if let (Ok(Some(release)), State::Idle | State::Available(_)) =
@@ -97,7 +99,7 @@ impl Updater {
     /// quiet: no network is normal.
     fn check(&mut self, cx: &mut Context<Self>) {
         self.state = State::Checking;
-        let task = cx.background_spawn(async move { check_now(&current_version()) });
+        let task = cx.background_spawn(async move { dg_update::check(&SPEC) });
         self._task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -111,7 +113,8 @@ impl Updater {
         cx.notify();
     }
 
-    /// Downloads and installs the offered release on its own thread.
+    /// Downloads the offered release on its own thread; a restart installs
+    /// it.
     fn install(&mut self, cx: &mut Context<Self>) {
         let State::Available(release) = &self.state else {
             return;
@@ -128,10 +131,17 @@ impl Updater {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let thread_release = release.clone();
         std::thread::spawn(move || {
-            let result = download_and_install(&thread_release, &target, |done, total| {
-                let _ = tx.unbounded_send(Progress::Bytes(done, total));
-            });
-            let _ = tx.unbounded_send(Progress::Done(result));
+            let downloads = dg_update::user_downloads();
+            let result = dg_update::download(
+                &SPEC,
+                &thread_release,
+                &target,
+                &downloads,
+                |done, total| {
+                    let _ = tx.unbounded_send(Progress::Bytes(done, total));
+                },
+            );
+            let _ = tx.unbounded_send(Progress::Done(result.map_err(|e| e.to_string())));
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             while let Some(message) = rx.next().await {
@@ -142,7 +152,7 @@ impl Updater {
                             done,
                             total,
                         },
-                        Progress::Done(Ok(())) => State::Ready(release.clone()),
+                        Progress::Done(Ok(staged)) => State::Ready(release.clone(), staged),
                         Progress::Done(Err(err)) => State::Failed(err.into()),
                     };
                     cx.notify();
@@ -155,15 +165,17 @@ impl Updater {
         cx.notify();
     }
 
-    /// Starts the new version and quits this one.
+    /// Installs the downloaded version, starts it and quits this one. On
+    /// Windows the setup installs it after grit quits; on macOS the app
+    /// bundle is replaced first.
     fn restart(&mut self, cx: &mut Context<Self>) {
-        let (State::Ready(release), Ok(target)) = (&self.state, &self.target) else {
+        let (State::Ready(_, staged), Ok(target)) = (&self.state, &self.target) else {
             return;
         };
-        match install::relaunch(target, &release.version.to_string()) {
+        match dg_update::relaunch(&SPEC, target, staged, &Setup::default(), &[]) {
             Ok(()) => cx.quit(),
             Err(err) => {
-                self.state = State::Failed(err.into());
+                self.state = State::Failed(err.to_string().into());
                 cx.notify();
             }
         }
@@ -212,7 +224,7 @@ impl Render for Updater {
                 row.text_color(theme.muted_foreground)
                     .child(format!("Downloading Grit {}… {pct}%", release.version))
             }
-            State::Ready(release) => row
+            State::Ready(release, _) => row
                 .child(format!("Grit {} is ready", release.version))
                 .child(
                     Button::new("update-restart")
@@ -225,7 +237,7 @@ impl Render for Updater {
                 .text_color(theme.danger)
                 .child(format!("Update failed: {err}"))
                 .child({
-                    let url = format!("https://github.com/{}/releases/latest", update::repo());
+                    let url = format!("https://github.com/{}/releases/latest", SPEC.repo);
                     Button::new("update-page")
                         .label("Release page")
                         .ghost()

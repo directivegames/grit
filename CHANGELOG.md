@@ -7,6 +7,9 @@ The release workflow fails if the section is missing.
 
 - The Mac app is signed by Directive Games and notarized by Apple, so it opens without a warning.
 - The macOS version is for Apple silicon only: Intel Macs are no longer supported. The disk image is now `grit-VERSION-macos-arm64.dmg`, and Macs with Apple silicon update to it as before.
+- On macOS, Update now only downloads the new version; Restart to update installs it, as on Windows. The download is checked again just before it is installed.
+- Only builds made by `cargo xtask dist` look for updates; a local `--release` build no longer does.
+- Updates and packaging come from dg-app-kit, shared with periscope and model-viewer.
 
 ## 0.7.19 (2026-12-11)
 
