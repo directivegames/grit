@@ -80,7 +80,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(prefs::window_bounds(cx)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(format!("Grit {}", env!("CARGO_PKG_VERSION")).into()),
+                    title: Some("Grit".into()),
                     ..TitleBar::title_bar_options()
                 }),
                 ..TitleBar::window_options()
