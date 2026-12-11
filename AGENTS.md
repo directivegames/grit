@@ -44,7 +44,7 @@ cargo test --workspace --locked
 ## Tests
 
 - Tests live next to the code in `#[cfg(test)] mod tests`, mostly in grit-core. UI code is kept thin, so logic that can be tested belongs in grit-core.
-- Tests that need a repo make one in a `tempfile` folder and run real `git`. A test that commits must set `user.name` and `user.email` in that repo; CI runners have no git identity.
+- Tests that need a repo make one in a `tempfile` folder and run real `git`. A test that commits must set `user.name` and `user.email` in that repo; CI runners have no git identity. It must also set `commit.gpgsign` to `false` (and `tag.gpgsign`, if it makes tags): a developer's global config may sign, and many tests signing at once make gpg fail.
 - Name tests after the behaviour they check, as a sentence: `push_sets_upstream_then_fetch_and_pull_bring_it_back`.
 
 ## Writing style

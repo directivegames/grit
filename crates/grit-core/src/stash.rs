@@ -301,6 +301,7 @@ mod tests {
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=T", "-c", "user.email=t@x"])
+            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();
@@ -319,6 +320,7 @@ mod tests {
         sh(&dir, &["init", "-q", "-b", "main"]);
         sh(&dir, &["config", "user.name", "T"]);
         sh(&dir, &["config", "user.email", "t@x"]);
+        sh(&dir, &["config", "commit.gpgsign", "false"]);
         sh(&dir, &["config", "core.autocrlf", "false"]);
         fs::write(dir.join("a.txt"), "1\n").unwrap();
         sh(&dir, &["add", "."]);

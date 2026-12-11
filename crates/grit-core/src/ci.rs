@@ -677,6 +677,7 @@ mod tests {
         git(&origin, &["init", "-q", "-b", "main"]);
         git(&origin, &["config", "user.name", "Test"]);
         git(&origin, &["config", "user.email", "test@example.com"]);
+        git(&origin, &["config", "commit.gpgsign", "false"]);
         git(&origin, &["commit", "-q", "--allow-empty", "-m", "one"]);
         git(
             dir.path(),
@@ -696,6 +697,7 @@ mod tests {
         );
         git(&clone, &["config", "user.name", "Test"]);
         git(&clone, &["config", "user.email", "test@example.com"]);
+        git(&clone, &["config", "commit.gpgsign", "false"]);
         let pushed = String::from_utf8(
             Command::new("git")
                 .arg("-C")

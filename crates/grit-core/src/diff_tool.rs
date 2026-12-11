@@ -130,6 +130,7 @@ mod tests {
         run(repo, &["init", "-q"]);
         run(repo, &["config", "user.name", "Test"]);
         run(repo, &["config", "user.email", "test@example.com"]);
+        run(repo, &["config", "commit.gpgsign", "false"]);
         fs::write(repo.join("a.txt"), "one\n").unwrap();
         run(repo, &["add", "a.txt"]);
         run(repo, &["commit", "-q", "-m", "first"]);

@@ -633,6 +633,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
         git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
         git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        git(repo, &["config", "commit.gpgsign", "false"], None).unwrap();
         git(repo, &["config", "core.autocrlf", "false"], None).unwrap();
 
         fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
@@ -714,6 +715,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
         git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
         git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        git(repo, &["config", "commit.gpgsign", "false"], None).unwrap();
         git(repo, &["config", "core.autocrlf", "false"], None).unwrap();
         fs::write(repo.join("a.txt"), "a\n").unwrap();
         fs::write(repo.join("b.txt"), "b\n").unwrap();
@@ -760,6 +762,7 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
         git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
         git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        git(repo, &["config", "commit.gpgsign", "false"], None).unwrap();
         let changes = |repo: &Path| mark(repo).unwrap().changes;
         assert!(!changes(repo));
         fs::write(

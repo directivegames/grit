@@ -283,6 +283,8 @@ mod tests {
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
         git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
         git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        git(repo, &["config", "commit.gpgsign", "false"], None).unwrap();
+        git(repo, &["config", "tag.gpgsign", "false"], None).unwrap();
         fs::write(repo.join("a.txt"), "a\n").unwrap();
         git(repo, &["add", "-A"], None).unwrap();
         git(repo, &["commit", "-q", "-m", "first"], None).unwrap();

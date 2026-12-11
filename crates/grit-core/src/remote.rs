@@ -357,6 +357,7 @@ mod tests {
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=T", "-c", "user.email=t@x"])
+            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();
@@ -416,6 +417,7 @@ mod tests {
         // identity of its own.
         sh(&b, &["config", "user.name", "T"]);
         sh(&b, &["config", "user.email", "t@x"]);
+        sh(&b, &["config", "commit.gpgsign", "false"]);
         fs::write(a.join("f.txt"), "2\n").unwrap();
         sh(&a, &["commit", "-qam", "two"]);
         push(&a).unwrap();

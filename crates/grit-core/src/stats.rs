@@ -592,6 +592,7 @@ mod tests {
         assert_eq!(read(dir.path()).unwrap(), None);
         git(&["config", "user.name", "Old Name"]);
         git(&["config", "user.email", "me@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
         git(&[
             "commit",

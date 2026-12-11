@@ -382,6 +382,7 @@ mod tests {
         run(repo, &["init", "-q", "-b", "main"]);
         run(repo, &["config", "user.name", "Grit Test"]);
         run(repo, &["config", "user.email", "grit@example.com"]);
+        run(repo, &["config", "commit.gpgsign", "false"]);
         run(repo, &["config", "core.autocrlf", "false"]);
         write(repo, "f.txt", "a\nbase\nc\n");
         write(repo, "gone.txt", "gone\n");

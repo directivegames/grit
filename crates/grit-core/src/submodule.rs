@@ -185,6 +185,8 @@ mod tests {
                 "user.name=Grit Test",
                 "-c",
                 "user.email=grit@example.com",
+                "-c",
+                "commit.gpgsign=false",
             ])
             .args(args)
             .current_dir(dir)

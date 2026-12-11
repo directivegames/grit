@@ -264,6 +264,7 @@ mod tests {
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=T", "-c", "user.email=t@x"])
+            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();

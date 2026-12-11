@@ -311,6 +311,7 @@ mod tests {
         git(repo, &["init", "-q", "-b", "main"], None).unwrap();
         git(repo, &["config", "user.name", "Grit Test"], None).unwrap();
         git(repo, &["config", "user.email", "grit@example.com"], None).unwrap();
+        git(repo, &["config", "commit.gpgsign", "false"], None).unwrap();
         git(repo, &["config", "core.autocrlf", "false"], None).unwrap();
         for (path, text) in files {
             fs::write(repo.join(path), text).unwrap();
