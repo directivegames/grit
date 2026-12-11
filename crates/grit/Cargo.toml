@@ -6,9 +6,10 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 grit-core.workspace = true
-gpui-kit = "0.12.0"
+gpui-kit = "0.13.0"
 futures = "0.3.34"
 dg-update.workspace = true
+dg-ui.workspace = true
 # GPUI's own image crate, to read a picture's size.
 image = { version = "0.25.10", default-features = false }
 alacritty_terminal = { version = "0.26.0", default-features = false }

@@ -45,7 +45,7 @@ Colours are `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`. Sizes are pixels at the n
 | Field | What it does |
 | --- | --- |
 | `name` | The name in the theme list. It must not be empty. |
-| `theme` | The colour theme, in GPUI Kit's theme format, the same as the entries in `crates/grit/resources/themes.json`. `mode` must be `"light"` or `"dark"`. |
+| `theme` | The colour theme, in GPUI Kit's theme format, the same as the entries in dg-ui's `themes.json` (in dg-app-kit's `crates/dg-ui`). `mode` must be `"light"` or `"dark"`. |
 | `fonts` | `.ttf` or `.otf` files to load, so the theme and texts can name their families. |
 | `heading_font` | The font for the repo name in the header. |
 | `background` | What fills the window: `color`, `gradient` and `image` (`.png` or `.jpg`), drawn in that order. `fit` is `cover` (the default), `contain` or `fill`. |

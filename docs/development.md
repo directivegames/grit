@@ -7,7 +7,7 @@ How grit is built, tested and released. What grit must do, and what is done so f
 | Path | What it holds |
 | --- | --- |
 | `crates/grit-core` | git and storage: folder scan, tracked repo list, worktrees, history with graph lanes, commit diffs, refs, local status, remotes, updates. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging, committing and remote commands call the `git` CLI, so hooks, filters and credential helpers run. |
-| `crates/grit` | the [GPUI](https://www.gpui.rs) app, built on [GPUI Kit](https://gpui-kit.com). `resources/` holds the app icon, which `build.rs` embeds in the Windows executable, and `themes.json`, the bundled themes. `resources/gen_themes.py` writes `themes.json`: it downloads each theme's published VS Code theme file and maps its colours onto GPUI Kit's theme keys. Run it with `python crates/grit/resources/gen_themes.py` after a build; edit its `SOURCES` list to add a theme or move one to a newer version. |
+| `crates/grit` | the [GPUI](https://www.gpui.rs) app, built on [GPUI Kit](https://gpui-kit.com). `resources/` holds the app icon, which `build.rs` embeds in the Windows executable. The bundled themes are dg-ui's (`themes.json` and `gen_themes.py`, which writes it, are in dg-app-kit's `crates/dg-ui`), shared with periscope and winnow. |
 | `xtask` | packaging: `cargo xtask dist` |
 | `platform/` | the Windows installer script (Inno Setup) and the macOS app bundle script, with the `README.txt` that goes in each package |
 | `.github/` | CI and release workflows, and the scripts they call |
@@ -107,9 +107,9 @@ git push origin v0.1.0
 
 ## Updates
 
-A build made by `cargo xtask dist` asks GitHub for the latest release when it starts and every 5 minutes after (`crates/grit/src/updater.rs`). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** checks it again and installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts grit again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
+A build made by `cargo xtask dist` asks GitHub for the latest release when it starts and every 6 hours after, and when you click **Check for updates** in the status bar (or Grit > Check for Updates… on macOS). A newer one shows in the status bar: **Update** downloads the installer for this platform and checks it against the release's `SHA256SUMS.txt`, then **Restart to update** checks it again and installs it. On Windows the downloaded setup runs silently in the same mode (just me or all users) and starts grit again; on macOS the app bundle is swapped for the one on the disk image. Only installed copies update themselves; others link to the release page.
 
-The updater and the packaging are the [`dg-update`](https://crates.io/crates/dg-update) and [`dg-dist`](https://crates.io/crates/dg-dist) crates of [dg-app-kit](https://github.com/directivegames/dg-app-kit), shared with periscope and model-viewer. `app-spec.rs` holds grit's release file names, bundle name and installer AppId, which installed copies look for. The kit's README says how to try a change to it here before it is published.
+The update line, the updater and the packaging are the [`dg-ui`](https://crates.io/crates/dg-ui), [`dg-update`](https://crates.io/crates/dg-update) and [`dg-dist`](https://crates.io/crates/dg-dist) crates of [dg-app-kit](https://github.com/directivegames/dg-app-kit), shared with periscope, model-viewer and winnow. `app-spec.rs` holds grit's release file names, bundle name and installer AppId, which installed copies look for. The kit's README says how to try a change to it here before it is published.
 
 The check calls the GitHub API without a token, so it only finds releases of a public repository.
 

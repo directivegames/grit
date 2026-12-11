@@ -42,7 +42,6 @@ on:
       - crates/grit/build.rs
       - crates/grit/resources/**
       - crates/grit/src/main.rs
-      - crates/grit/src/updater.rs
       - app-spec.rs
       - Cargo.toml
       - Cargo.lock
@@ -59,7 +58,6 @@ on:
       - crates/grit/build.rs
       - crates/grit/resources/**
       - crates/grit/src/main.rs
-      - crates/grit/src/updater.rs
       - app-spec.rs
       - Cargo.toml
       - Cargo.lock

@@ -35,8 +35,8 @@ use grit_core::{remote, status, worktree};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
 use crate::theme_picker::{Pick, ThemePicker, ThemePickerEvent, apply_pick};
-use crate::updater::Updater;
 use crate::zoom;
+use dg_ui::update::UpdateStatus;
 
 /// What a row in the left pane stands for.
 #[derive(Clone)]
@@ -102,8 +102,8 @@ pub struct GritApp {
     /// One view per work folder opened so far, so going back to a repo is instant.
     views: HashMap<PathBuf, Entity<RepoView>>,
     status: Option<SharedString>,
-    /// The update offer, shown in the status bar.
-    updater: Entity<Updater>,
+    /// The version and the update offer, at the right of the status bar.
+    updater: Entity<UpdateStatus>,
     /// The refresh button's scan runs, so the button spins.
     rescanning: bool,
     /// Any scan of the repo list runs, the button's or one of its own.
@@ -253,7 +253,7 @@ impl GritApp {
         zoom::set_theme(&settings, window, cx);
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
-        let updater = cx.new(Updater::new);
+        let updater = cx.new(|cx| UpdateStatus::new(&crate::SPEC, "Grit", cx));
         let theme_picker = cx.new(ThemePicker::new);
         let ci = crate::ci::store(cx);
         let subscriptions = vec![
@@ -2367,7 +2367,6 @@ impl Render for GritApp {
         let theme = cx.theme();
         let status = self.status.clone();
         let updater = self.updater.clone();
-        let show_bar = status.is_some() || updater.read(cx).is_visible();
         // grit's own title bar, in place of the system's: the app's name and
         // the folder open on the right. Drag it to move the window.
         let title = match &self.selected {
@@ -2461,29 +2460,27 @@ impl Render for GritApp {
                         .child(resizable_panel().child(detail)),
                 ),
             )
-            .when(show_bar, |el| {
-                el.child(skin::frame_bar(
-                    Part::StatusBar,
-                    h_flex()
-                        .flex_none()
-                        .gap_3()
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(theme.muted_foreground)
-                                .children(status),
-                        )
-                        .child(updater),
-                    cx,
-                ))
-            })
+            .child(skin::frame_bar(
+                Part::StatusBar,
+                h_flex()
+                    .flex_none()
+                    .gap_3()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .children(status),
+                    )
+                    .child(updater),
+                cx,
+            ))
             .children(over);
         // A skin's picture, under everything else, the title bar too.
         v_flex()

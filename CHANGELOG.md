@@ -3,6 +3,14 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## Unreleased
+
+- The status bar always shows Grit's version, with a **Check for updates** button; on macOS the Grit menu has **Check for Updates…** and **Quit Grit** (⌘Q). A check you ask for says what it found.
+- Grit looks for a new version every 6 hours instead of every 5 minutes.
+- A failed update can be tried again, and the offer has a **What's new** link to the release notes.
+- The update offer and the colour themes come from dg-app-kit's dg-ui, shared with periscope and winnow, so they look and read the same in each.
+- Without a dark theme picked, the dark theme is GitHub Dark.
+
 ## 0.8.0 (2026-12-11)
 
 - The Mac app is signed by Directive Games and notarized by Apple, so it opens without a warning.

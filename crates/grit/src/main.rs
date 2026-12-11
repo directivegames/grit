@@ -26,13 +26,38 @@ mod skin;
 mod stats_panel;
 mod terminal_view;
 mod theme_picker;
-mod updater;
 mod worktree_form;
 mod zoom;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use grit_core::settings::Settings;
+
+actions!(grit, [Quit]);
+
+/// The app menu, on macOS: Check for Updates… and Quit (Command+Q). Windows
+/// has no app menu; the status bar's button checks, and closing the window
+/// quits.
+fn add_menu(cx: &mut App) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.set_menus([Menu {
+        name: "Grit".into(),
+        items: vec![
+            MenuItem::action("Check for Updates…", dg_ui::update::CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action("Quit Grit", Quit),
+        ],
+        disabled: false,
+    }]);
+}
+
+/// Grit as the updater knows it (`app-spec.rs`, shared with `cargo xtask
+/// dist`).
+pub const SPEC: dg_update::AppSpec = include!("../../../app-spec.rs");
 
 const USAGE: &str = "Usage: grit [<folder>...]
 
@@ -56,7 +81,7 @@ fn main() {
                 return;
             }
             "--update" => {
-                if let Err(err) = dg_update::update_cli(&updater::SPEC) {
+                if let Err(err) = dg_update::update_cli(&SPEC) {
                     eprintln!("grit: {err}");
                     std::process::exit(1);
                 }
@@ -74,6 +99,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             app::bind_keys(cx);
+            add_menu(cx);
             prefs::init(Settings::file_for(&app::library_file()), cx);
             // grit draws its own title bar (see `app.rs`), so the system's
             // takes no room. The title still names the window in the taskbar.
@@ -88,7 +114,7 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| app::GritApp::new(window, cx))
             })
-            .expect("cannot open the Grit window");
+            .detach_and_log_err(cx);
         });
 }
 
