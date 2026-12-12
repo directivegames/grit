@@ -9,7 +9,7 @@ grit is a desktop git GUI in the style of Fork, in Rust with GPUI and GPUI Kit. 
 - `crates/grit-core`: git and storage. No UI code and no GPUI dependency; the app uses `grit_core::ObjectId` instead of depending on `gix` itself.
 - `crates/grit`: the GPUI app. `app.rs` is the window (repo tree on the left, a `RepoView` on the right). `repo_view.rs` is one repo: refs on the left, and two tabs beside them (local changes with a diff, and history with a detail pane under it). Each panel has its own module.
 - `xtask`, `platform/`, `.github/`: packaging and releases. See [docs/development.md](docs/development.md).
-- Updates (the status bar's line), the colour themes and packaging (`xtask`) use `dg-ui`, `dg-update` and `dg-dist` from [dg-app-kit](https://github.com/directivegames/dg-app-kit), shared with periscope, model-viewer and winnow. Change the themes or what the update line says there, not here. `app-spec.rs` holds the release names, bundle and AppId that installed copies look for: do not change them.
+- Updates (the status bar's line), the colour themes and packaging (`xtask`) use `dg-ui`, `dg-update` and `dg-dist` from [dg-app-kit](https://github.com/directivegames/dg-app-kit), shared with periscope, model-viewer and winnow. The theme button, its list and the saved theme (`theme.json`) are dg-ui's too; grit only adds its Skins section. Change the themes, the theme list or what the update line says there, not here. `app-spec.rs` holds the release names, bundle and AppId that installed copies look for: do not change them.
 - [docs/requirements.md](docs/requirements.md): what grit must do, a table of what is done and which files do it, and a list of what is not done yet.
 
 ## Commands

@@ -7,7 +7,7 @@ How grit is built, tested and released. What grit must do, and what is done so f
 | Path | What it holds |
 | --- | --- |
 | `crates/grit-core` | git and storage: folder scan, tracked repo list, worktrees, history with graph lanes, commit diffs, refs, local status, remotes, updates. No UI. Reads use [gitoxide](https://github.com/GitoxideLabs/gitoxide) (`gix`); status, staging, committing and remote commands call the `git` CLI, so hooks, filters and credential helpers run. |
-| `crates/grit` | the [GPUI](https://www.gpui.rs) app, built on [GPUI Kit](https://gpui-kit.com). `resources/` holds the app icon, which `build.rs` embeds in the Windows executable. The bundled themes are dg-ui's (`themes.json` and `gen_themes.py`, which writes it, are in dg-app-kit's `crates/dg-ui`), shared with periscope and winnow. |
+| `crates/grit` | the [GPUI](https://www.gpui.rs) app, built on [GPUI Kit](https://gpui-kit.com). `resources/` holds the app icon, which `build.rs` embeds in the Windows executable. The bundled themes are dg-ui's (`themes.json` and `gen_themes.py`, which writes it, are in dg-app-kit's `crates/dg-ui`), shared with periscope and winnow, as are the theme button and its list. |
 | `xtask` | packaging: `cargo xtask dist` |
 | `platform/` | the Windows installer script (Inno Setup) and the macOS app bundle script, with the `README.txt` that goes in each package |
 | `.github/` | CI and release workflows, and the scripts they call |

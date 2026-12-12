@@ -25,7 +25,6 @@ mod shortcuts;
 mod skin;
 mod stats_panel;
 mod terminal_view;
-mod theme_picker;
 mod worktree_form;
 mod zoom;
 
@@ -100,7 +99,14 @@ fn main() {
             gpui_kit::init(cx);
             app::bind_keys(cx);
             add_menu(cx);
-            prefs::init(Settings::file_for(&app::library_file()), cx);
+            let settings_file = Settings::file_for(&app::library_file());
+            prefs::init(settings_file.clone(), cx);
+            // The theme, kept by dg-ui; grit 0.8 kept it in settings.json.
+            dg_ui::theme::init(
+                settings_file.with_file_name(dg_ui::theme::FILE),
+                || legacy_theme(&settings_file),
+                cx,
+            );
             // grit draws its own title bar (see `app.rs`), so the system's
             // takes no room. The title still names the window in the taskbar.
             let options = WindowOptions {
@@ -116,6 +122,20 @@ fn main() {
             })
             .detach_and_log_err(cx);
         });
+}
+
+/// The theme choice grit 0.8 and before kept in `settings.json`.
+fn legacy_theme(settings_file: &std::path::Path) -> Option<dg_ui::theme::Themes> {
+    let legacy = grit_core::settings::LegacyTheme::load(settings_file)?;
+    Some(dg_ui::theme::Themes {
+        appearance: legacy
+            .theme
+            .as_deref()
+            .and_then(dg_ui::theme::Appearance::parse)
+            .unwrap_or_default(),
+        light: legacy.light_theme,
+        dark: legacy.dark_theme,
+    })
 }
 
 /// Release builds have no console of their own. In a command-line mode,

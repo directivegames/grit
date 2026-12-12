@@ -10,6 +10,8 @@ The release workflow fails if the section is missing.
 - A failed update can be tried again, and the offer has a **What's new** link to the release notes.
 - The update offer and the colour themes come from dg-app-kit's dg-ui, shared with periscope and winnow, so they look and read the same in each.
 - Without a dark theme picked, the dark theme is GitHub Dark.
+- The theme list starts with **Match the system**, to go back to following the system's light or dark after picking a theme.
+- The theme is kept in `theme.json` next to `settings.json`, where periscope and winnow keep theirs; the one picked before is carried over.
 
 ## 0.8.0 (2026-12-11)
 

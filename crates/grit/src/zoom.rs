@@ -1,4 +1,5 @@
-//! The UI scale (Ctrl or Cmd with plus, minus and zero) and the colour theme.
+//! The UI scale (Ctrl or Cmd with plus, minus and zero). dg-ui's theme
+//! changes keep the font sizes, so they keep the scale.
 //!
 //! Text and GPUI Kit's controls are sized in rems, so the scale sets the rem
 //! size through the theme's font size. grit's own fixed sizes, such as row
@@ -6,10 +7,9 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use dg_ui::theme::Appearance;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::*;
-use grit_core::settings::{Settings, ThemeChoice, clamp_scale};
+use grit_core::settings::clamp_scale;
 
 /// The scale as `f32` bits. The UI thread is the only writer.
 static SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
@@ -31,31 +31,6 @@ pub fn set_scale(scale: f32, cx: &mut App) {
     SCALE.store(clamp_scale(scale).to_bits(), Ordering::Relaxed);
     apply_font_size(cx);
     cx.refresh_windows();
-}
-
-/// Adds the apps' shared themes (dg-ui's) to the ones the theme menu
-/// offers.
-pub fn load_themes(cx: &mut App) {
-    dg_ui::theme::register(cx);
-}
-
-/// Shows the light or dark theme the settings pick, keeping the scale.
-pub fn set_theme(settings: &Settings, window: &mut Window, cx: &mut App) {
-    let appearance = match settings.theme {
-        ThemeChoice::Light => Appearance::Light,
-        ThemeChoice::Dark => Appearance::Dark,
-        ThemeChoice::System => Appearance::System,
-    };
-    // The first call learns the unscaled sizes; a mode change puts them back.
-    remember_base(cx);
-    dg_ui::theme::apply(
-        appearance,
-        settings.light_theme.as_deref(),
-        settings.dark_theme.as_deref(),
-        window,
-        cx,
-    );
-    apply_font_size(cx);
 }
 
 fn remember_base(cx: &App) {

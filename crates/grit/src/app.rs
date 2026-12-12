@@ -11,7 +11,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
@@ -23,7 +22,7 @@ use gpui_kit::*;
 use crate::zoom::upx;
 use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
-use grit_core::settings::{self, SCALE_STEP, Settings, ThemeChoice};
+use grit_core::settings::{self, SCALE_STEP, Settings};
 
 use crate::ci::Ci;
 use crate::confirm::{Question, confirm};
@@ -34,8 +33,8 @@ use grit_core::submodule::{self, Submodule};
 use grit_core::{remote, status, worktree};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
-use crate::theme_picker::{Pick, ThemePicker, ThemePickerEvent, apply_pick};
 use crate::zoom;
+use dg_ui::theme_button::{Section, ThemeButton, ThemeEvent};
 use dg_ui::update::UpdateStatus;
 
 /// What a row in the left pane stands for.
@@ -137,9 +136,8 @@ pub struct GritApp {
     /// The work folder open when grit last closed, to open again once the
     /// worktrees and submodules are read.
     restore: Option<PathBuf>,
-    /// The list under the theme button, and whether it is open.
-    theme_picker: Entity<ThemePicker>,
-    theme_open: bool,
+    /// The theme button (dg-ui's), with grit's skins after the themes.
+    themes: Entity<ThemeButton>,
     /// The repo list is hidden. Ctrl+P and Ctrl+Left show it again, and Space
     /// while `SPACE_HIDES_REPO_LIST` is on.
     hide_sidebar: bool,
@@ -243,32 +241,30 @@ impl GritApp {
         };
         let settings = prefs::get(cx).clone();
         zoom::set_scale(settings.ui_scale, cx);
-        zoom::load_themes(cx);
         let skin_problems = skin::load(&library_file, cx);
         let status = if skin_problems.is_empty() {
             status
         } else {
             Some(skin_problems.join(" · ").into())
         };
-        zoom::set_theme(&settings, window, cx);
+        // After the skins, which are themes too: the saved one may be a skin.
+        let themes = cx.new(|cx| {
+            ThemeButton::new(window, cx)
+                .tooltip(crate::shortcuts::tip("Theme", "Ctrl+Shift+T"))
+                .section(Section::new("Skins", skin::is_skin).folder(skin::folder))
+        });
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(|cx| UpdateStatus::new(&crate::SPEC, "Grit", cx));
-        let theme_picker = cx.new(ThemePicker::new);
         let ci = crate::ci::store(cx);
         let subscriptions = vec![
             cx.observe(&ci, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &theme_picker,
-                window,
-                |this, _, event: &ThemePickerEvent, window, cx| match event {
-                    ThemePickerEvent::Picked(pick) => {
-                        this.theme_open = false;
-                        this.pick_theme(pick.clone(), window, cx);
-                    }
-                    ThemePickerEvent::Dismissed => this.close_theme_picker(window, cx),
-                },
-            ),
+            cx.subscribe(&themes, |this, _, event: &ThemeEvent, cx| match event {
+                ThemeEvent::SaveFailed(err) => {
+                    this.status = Some(err.clone());
+                    cx.notify();
+                }
+            }),
             cx.observe(&updater, |_, _, cx| cx.notify()),
             // Coming back to grit after working elsewhere: read the local changes again.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -277,13 +273,6 @@ impl GritApp {
                     this.refresh_selected(cx);
                     this.check_changes(cx);
                     this.scan_if_due(cx);
-                }
-            }),
-            // Following the system: switch when the system does.
-            cx.observe_window_appearance(window, |_, window, cx| {
-                if prefs::get(cx).theme == ThemeChoice::System {
-                    let settings = prefs::get(cx).clone();
-                    zoom::set_theme(&settings, window, cx);
                 }
             }),
             // Keep where the window is once it stops moving, not at every step of a drag.
@@ -350,8 +339,7 @@ impl GritApp {
             fetching: None,
             open_after_load: None,
             restore: settings.last_open.clone(),
-            theme_picker,
-            theme_open: false,
+            themes,
             _save_place: None,
             _subscriptions: subscriptions,
         };
@@ -958,29 +946,6 @@ impl GritApp {
         }
     }
 
-    /// Shows the picked theme and remembers it.
-    fn pick_theme(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_settings(cx, |s| apply_pick(s, &pick));
-        let settings = prefs::get(cx).clone();
-        zoom::set_theme(&settings, window, cx);
-        cx.notify();
-    }
-
-    /// Opens the theme list on the theme on screen.
-    fn open_theme_picker(&mut self, cx: &mut Context<Self>) {
-        self.theme_open = true;
-        self.theme_picker.update(cx, |picker, cx| picker.reset(cx));
-        cx.notify();
-    }
-
-    /// Closes the theme list without picking: back to the saved theme.
-    fn close_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.theme_open = false;
-        let settings = prefs::get(cx).clone();
-        zoom::set_theme(&settings, window, cx);
-        cx.notify();
-    }
-
     /// Window-wide shortcuts, seen before any view so they work wherever the
     /// focus is. The full list is in `shortcuts.rs`. Git actions use
     /// Ctrl+Shift with a letter, which neither text boxes nor shells use;
@@ -1142,13 +1107,8 @@ impl GritApp {
                 }
             }
             "t" => {
-                if self.theme_open {
-                    self.close_theme_picker(window, cx);
-                } else {
-                    self.open_theme_picker(cx);
-                    let handle = self.theme_picker.focus_handle(cx);
-                    window.focus(&handle, cx);
-                }
+                self.themes
+                    .update(cx, |themes, cx| themes.toggle(window, cx));
             }
             "e" => {
                 if let Some(path) = &self.selected {
@@ -1167,7 +1127,7 @@ impl GritApp {
 
     /// Ctrl+Right or Ctrl+Left. The open theme list keeps its own keys.
     fn on_panel_key(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.theme_open {
+        if self.themes.read(cx).is_open() {
             cx.propagate();
             return;
         }
@@ -1959,29 +1919,7 @@ impl GritApp {
                     .disabled(self.rescanning || self.library.entries.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
             )
-            .child({
-                let picker = self.theme_picker.clone();
-                Popover::new("theme-popover")
-                    .anchor(Anchor::TopRight)
-                    .open(self.theme_open)
-                    .on_open_change(move |open, window, cx| {
-                        let _ = app.update(cx, |app, cx| {
-                            if *open {
-                                app.open_theme_picker(cx);
-                            } else {
-                                app.close_theme_picker(window, cx);
-                            }
-                        });
-                    })
-                    .track_focus(&picker.focus_handle(cx))
-                    .trigger(
-                        Button::new("theme")
-                            .icon(Icon::empty().path("icons/palette.svg"))
-                            .ghost()
-                            .tooltip(crate::shortcuts::tip("Theme", "Ctrl+Shift+T")),
-                    )
-                    .content(move |_, _, _| picker.clone())
-            });
+            .child(self.themes.clone());
         let empty = if self.library.entries.is_empty() {
             Some("Drop a repo here, or a folder to add every repo inside it.")
         } else if self.pinned_tab && self.library.pinned.is_empty() {

@@ -1,6 +1,7 @@
-//! The user's choices that outlive a run: the colour theme, the UI scale and
-//! the sizes of the panels.
-//! Saved as `settings.json` next to the repo list.
+//! The user's choices that outlive a run: the UI scale, the sizes of the
+//! panels and more. Saved as `settings.json` next to the repo list. The
+//! colour theme is kept by dg-ui, in `theme.json` beside it; [`LegacyTheme`]
+//! reads the one grit 0.8 and before kept here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,25 +17,29 @@ pub const MIN_SCALE: f32 = 0.6;
 pub const MAX_SCALE: f32 = 2.0;
 pub const SCALE_STEP: f32 = 0.1;
 
-/// Which of the two themes shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeChoice {
-    /// Light or dark as the system is.
-    #[default]
-    System,
-    Light,
-    Dark,
+/// The theme choice grit 0.8 and before saved in `settings.json`, before
+/// dg-ui kept it in `theme.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct LegacyTheme {
+    /// `system`, `light` or `dark`.
+    pub theme: Option<String>,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+}
+
+impl LegacyTheme {
+    /// The choice in the settings file `file`, if it has one.
+    pub fn load(file: &Path) -> Option<Self> {
+        let text = fs::read_to_string(file).ok()?;
+        let legacy: Self = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        (legacy != Self::default()).then_some(legacy)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub theme: ThemeChoice,
-    /// The light theme by name; `None` is GPUI Kit's default light theme.
-    pub light_theme: Option<String>,
-    /// The dark theme by name; `None` is GPUI Kit's default dark theme.
-    pub dark_theme: Option<String>,
     /// 1.0 is the normal size.
     pub ui_scale: f32,
     /// Panel sizes in pixels, by panel name, as the user dragged them.
@@ -71,9 +76,6 @@ pub struct WindowPlace {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: ThemeChoice::System,
-            light_theme: None,
-            dark_theme: None,
             ui_scale: 1.0,
             panels: BTreeMap::new(),
             preview: BTreeMap::new(),
@@ -185,9 +187,6 @@ mod tests {
         assert_eq!(Settings::load(&file), Settings::default());
 
         let settings = Settings {
-            theme: ThemeChoice::Dark,
-            light_theme: None,
-            dark_theme: Some("Nord".into()),
             ui_scale: 1.2,
             panels: BTreeMap::from([("sidebar".to_string(), 250.)]),
             preview: BTreeMap::from([("markdown".to_string(), true)]),
@@ -207,12 +206,32 @@ mod tests {
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);
 
-        fs::write(&file, "\u{feff}{\"theme\": \"light\"}").unwrap();
-        assert_eq!(Settings::load(&file).theme, ThemeChoice::Light);
+        fs::write(&file, "\u{feff}{\"ui_scale\": 1.5}").unwrap();
+        assert_eq!(Settings::load(&file).ui_scale, 1.5);
         fs::write(&file, "{ not json").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         fs::write(&file, r#"{"ui_scale": 9}"#).unwrap();
         assert_eq!(Settings::load(&file).ui_scale, MAX_SCALE);
+    }
+
+    #[test]
+    fn the_theme_grit_0_8_saved_is_read_once_for_dg_ui() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        assert_eq!(LegacyTheme::load(&file), None);
+        fs::write(&file, r#"{"ui_scale": 1.2}"#).unwrap();
+        assert_eq!(LegacyTheme::load(&file), None);
+        fs::write(
+            &file,
+            "\u{feff}{\"theme\": \"dark\", \"dark_theme\": \"Nord\", \"ui_scale\": 1.2}",
+        )
+        .unwrap();
+        let legacy = LegacyTheme::load(&file).unwrap();
+        assert_eq!(legacy.theme.as_deref(), Some("dark"));
+        assert_eq!(legacy.light_theme, None);
+        assert_eq!(legacy.dark_theme.as_deref(), Some("Nord"));
+        // Settings ignores the old fields, and drops them at the next save.
+        assert_eq!(Settings::load(&file).ui_scale, 1.2);
     }
 
     #[test]
