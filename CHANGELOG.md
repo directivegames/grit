@@ -3,7 +3,7 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
-## Unreleased
+## 0.8.2 (2026-12-12)
 
 - The status bar is laid out as in periscope, model-viewer and winnow: the version and the update offer at the left, then what Grit is doing, and the theme button at the right, moved there from above the repo list. Ctrl+Shift+T still opens the theme list.
 - The Stats tab leaves out commits by the GitHub Actions bot, such as version bumps from a release workflow.
