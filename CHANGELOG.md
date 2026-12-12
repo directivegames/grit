@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## Unreleased
+
+- The Stats tab leaves out commits by the GitHub Actions bot, such as version bumps from a release workflow.
+
 ## 0.8.1 (2026-12-12)
 
 - The status bar always shows Grit's version, with a **Check for updates** button; on macOS the Grit menu has **Check for Updates…** and **Quit Grit** (⌘Q). A check you ask for says what it found.

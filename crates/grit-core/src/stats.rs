@@ -1,5 +1,6 @@
 //! Numbers for the Stats tab: commits over time, how many of them an AI
 //! tool helped write, and commits per author, on the checked-out branch.
+//! Commits by the GitHub Actions bot are left out.
 //!
 //! The walk reads only commit objects (dates, authors, messages), never
 //! trees or diffs, so a repo of ten thousand commits takes well under a
@@ -41,7 +42,8 @@ pub fn tip(repo: &Path) -> Result<Option<ObjectId>> {
     Ok(git_repo.head_id().ok().map(|id| id.detach()))
 }
 
-/// Reads every commit reachable from HEAD. `None` in a repo with no commits.
+/// Reads every commit reachable from HEAD, except those by the GitHub
+/// Actions bot. `None` in a repo with no commits.
 pub fn read(repo: &Path) -> Result<Option<History>> {
     let git_repo = gix::open(repo).with_context(|| format!("cannot open {}", repo.display()))?;
     let Ok(tip) = git_repo.head_id() else {
@@ -66,6 +68,9 @@ pub fn read(repo: &Path) -> Result<Option<History>> {
         let time = author.time()?.seconds;
         let who = mailmap.resolve(author);
         let (name, email) = (who.name.to_string(), who.email.to_string());
+        if github_actions(&name, &email) {
+            continue;
+        }
         let ai = ai_assisted(&commit.message_raw_sloppy().to_string(), &name, &email);
         commits.push(Commit {
             time,
@@ -79,6 +84,15 @@ pub fn read(repo: &Path) -> Result<Option<History>> {
         branch,
         commits,
     }))
+}
+
+/// Whether the GitHub Actions bot made a commit, as release and version
+/// bump workflows do. Such commits are not anybody's work, so Stats skips
+/// them. The bot signs as `github-actions[bot]`, or `github-actions` with
+/// `github-actions@github.com` in older workflows.
+pub fn github_actions(author: &str, email: &str) -> bool {
+    let bot = |text: &str| text.to_lowercase().contains("github-actions");
+    bot(author) || bot(email)
 }
 
 /// AI tools and models grit knows by name, as they appear in a trailer or
@@ -454,6 +468,27 @@ mod tests {
     }
 
     #[test]
+    fn github_actions_bot_commits_are_told_apart_from_people() {
+        assert!(github_actions(
+            "github-actions[bot]",
+            "41898282+github-actions[bot]@users.noreply.github.com"
+        ));
+        assert!(github_actions(
+            "github-actions",
+            "github-actions@github.com"
+        ));
+        assert!(github_actions(
+            "Release Bot",
+            "41898282+github-actions[bot]@users.noreply.github.com"
+        ));
+        assert!(!github_actions("Sam", "sam@example.com"));
+        assert!(!github_actions(
+            "dependabot[bot]",
+            "49699333+dependabot[bot]@users.noreply.github.com"
+        ));
+    }
+
+    #[test]
     fn dates_read_back_as_the_calendar_has_them() {
         assert_eq!(date(0), (1970, 1, 1));
         assert_eq!(date(1_709_164_801), (2024, 2, 29));
@@ -573,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_reads_every_commit_on_head_with_mailmap_names() {
+    fn the_walk_reads_every_commit_on_head_with_mailmap_names_but_not_the_actions_bot() {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let out = Command::new("git")
@@ -600,6 +635,17 @@ mod tests {
             "--allow-empty",
             "-m",
             "two\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+        ]);
+        git(&[
+            "-c",
+            "user.name=github-actions[bot]",
+            "-c",
+            "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Bump the version",
         ]);
         std::fs::write(dir.path().join(".mailmap"), "New Name <me@example.com>\n").unwrap();
         let history = read(dir.path()).unwrap().unwrap();
