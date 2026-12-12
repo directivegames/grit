@@ -273,9 +273,36 @@ impl RefsPanel {
                     }
                     Err(err) => this.error = Some(err.into()),
                 }
+                let place = this.tree.read(cx).selected_entry().map(|e| e.depth());
+                let place = place.zip(this.tree.read(cx).selected_index());
                 this.rebuild(cx);
+                if let Some((depth, ix)) = place {
+                    this.select_near(ix, depth, cx);
+                }
             });
         }));
+    }
+
+    /// The selected row is gone, as when its branch, tag or stash was
+    /// deleted: selects the row that took its place at index `ix`, or the
+    /// one above, preferring one at the same `depth` so the selection stays
+    /// in its section. The commit list then shows that row's commit.
+    fn select_near(&mut self, ix: usize, depth: usize, cx: &mut Context<Self>) {
+        self.tree.update(cx, |tree, cx| {
+            if tree.selected_index().is_some() {
+                return;
+            }
+            let at = |ix: usize| tree.entry(ix).map(|e| e.depth());
+            let near = [Some(ix), ix.checked_sub(1)]
+                .into_iter()
+                .flatten()
+                .find(|&ix| at(ix) == Some(depth))
+                .or_else(|| (0..=ix).rev().find(|&ix| at(ix).is_some()));
+            if let Some(ix) = near {
+                tree.set_selected_index(Some(ix), cx);
+                tree.scroll_to_item(ix, ScrollStrategy::Nearest);
+            }
+        });
     }
 
     /// The checked-out branch, if HEAD is on one.

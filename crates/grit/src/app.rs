@@ -567,6 +567,7 @@ impl GritApp {
                         let (main, folder) = (main.clone(), folder.clone());
                         let done = format!("Removed the worktree {name}");
                         let _ = app.update(cx, |app, cx| {
+                            app.leave_folder(&folder, &main, cx);
                             app.run_worktree_git(done, cx, move || {
                                 worktree::remove(&main, &folder, changes)
                             });
@@ -576,6 +577,22 @@ impl GritApp {
             });
         })
         .detach();
+    }
+
+    /// Before a worktree's folder is deleted: closes what is open from it,
+    /// so nothing reads or watches it while git deletes it, and opens its
+    /// main repo in its place if it was the one shown.
+    fn leave_folder(&mut self, folder: &Path, main: &Path, cx: &mut Context<Self>) {
+        let shown = self
+            .selected
+            .as_ref()
+            .is_some_and(|open| open.starts_with(folder));
+        self.views.retain(|open, _| !open.starts_with(folder));
+        if shown {
+            self.selected = None;
+            self.open_folder(main, cx);
+        }
+        cx.notify();
     }
 
     /// Runs a worktree write off the UI thread, then shows `done` or the
