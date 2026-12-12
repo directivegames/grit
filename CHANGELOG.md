@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.8.3 (2026-12-12)
+
+- **Clean up** also lists your local branches that are merged and not on the remote, tagged local only, such as ones whose remote branch was deleted when its pull request was merged. Ticked ones are deleted here.
+- Removing the worktree that is open switches to its repo first, so Grit no longer reads the folder while git deletes it.
+- When the selected branch, tag or stash is deleted, the selection moves to the next one, or the one above.
+
 ## 0.8.2 (2026-12-12)
 
 - The status bar is laid out as in periscope, model-viewer and winnow: the version and the update offer at the left, then what Grit is doing, and the theme button at the right, moved there from above the repo list. Ctrl+Shift+T still opens the theme list.
