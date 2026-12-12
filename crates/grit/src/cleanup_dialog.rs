@@ -1,7 +1,8 @@
-//! Clean up merged branches: a dialog that lists a remote's branches that
-//! are fully merged into another branch, such as `origin/main`, with when
-//! and where each was merged. The user unticks the ones to keep and deletes
-//! the rest from the remote, and if they like, their local copies.
+//! Clean up merged branches: a dialog that lists a remote's branches, and
+//! local branches that are not on it, that are fully merged into another
+//! branch, such as `origin/main`, with when and where each was merged. The
+//! user unticks the ones to keep and deletes the rest, and if they like, the
+//! local copies of the remote ones.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -359,8 +360,15 @@ impl CleanupDialog {
         self.picked().count()
     }
 
+    /// Some remote branch has a local copy that the checkbox can delete too.
     fn any_local(&self) -> bool {
-        self.branches().iter().any(|m| m.local)
+        self.branches().iter().any(|m| m.remote && m.local)
+    }
+
+    /// How many picked branches are on the remote, and how many are local only.
+    fn picked_counts(&self) -> (usize, usize) {
+        let remote = self.picked().filter(|m| m.remote).count();
+        (remote, self.picked_count() - remote)
     }
 
     fn title(&self) -> SharedString {
@@ -375,27 +383,32 @@ impl CleanupDialog {
         if self.deleting {
             return "Deleting…".into();
         }
-        match self.picked_count() {
-            0 => format!("Delete from {from}").into(),
-            n => format!("Delete {n} from {from}").into(),
+        match self.picked_counts() {
+            (0, 0) => "Delete".into(),
+            (n, 0) => format!("Delete {n} from {from}").into(),
+            (0, l) => format!("Delete {l} local").into(),
+            (n, l) => format!("Delete {n} from {from} and {l} local").into(),
         }
     }
 
-    /// The remote, its picked branches, and the local branches to go too.
+    /// The remote, its picked branches, and the local branches to go: the
+    /// picked local-only ones, and the local copies of the picked remote
+    /// ones if the user asked.
     fn request(&self) -> Option<(String, Vec<String>, Vec<String>)> {
         let from = self.from.clone()?;
-        let names: Vec<String> = self.picked().map(|m| m.name.clone()).collect();
-        if names.is_empty() {
+        let names: Vec<String> = self
+            .picked()
+            .filter(|m| m.remote)
+            .map(|m| m.name.clone())
+            .collect();
+        let locals: Vec<String> = self
+            .picked()
+            .filter(|m| m.local && (!m.remote || self.also_local))
+            .map(|m| m.name.clone())
+            .collect();
+        if names.is_empty() && locals.is_empty() {
             return None;
         }
-        let locals = if self.also_local {
-            self.picked()
-                .filter(|m| m.local)
-                .map(|m| m.name.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
         Some((from, names, locals))
     }
 
@@ -470,7 +483,8 @@ impl CleanupDialog {
                                 .overflow_hidden()
                                 .child(div().min_w_0().truncate().child(m.name.clone()))
                                 .when(m.fast_forward, |el| el.child(tag("fast-forward")))
-                                .when(m.local, |el| el.child(tag("local"))),
+                                .when(m.remote && m.local, |el| el.child(tag("local")))
+                                .when(!m.remote, |el| el.child(tag("local only"))),
                         )
                         .child(
                             div()
@@ -568,7 +582,7 @@ impl Render for CleanupDialog {
                 .text_sm()
                 .text_color(muted)
                 .child(format!(
-                    "No branches on {} are merged into {}.",
+                    "No branches on {} or here are merged into {}.",
                     self.from.as_deref().unwrap_or("the remote"),
                     self.into.as_deref().unwrap_or("it"),
                 ))
@@ -611,13 +625,21 @@ impl Render for CleanupDialog {
             }
         };
         let note = match (&self.found, &self.into) {
-            (Some(Ok(list)), Some(into)) if !list.is_empty() => Some(format!(
-                "{} branch{} on {} {} fully merged into {into}, as of the last fetch.",
-                list.len(),
-                if list.len() == 1 { "" } else { "es" },
-                self.from.as_deref().unwrap_or("the remote"),
-                if list.len() == 1 { "is" } else { "are" },
-            )),
+            (Some(Ok(list)), Some(into)) if !list.is_empty() => {
+                let remote = list.iter().filter(|m| m.remote).count();
+                let local = list.len() - remote;
+                let branches = |n: usize| format!("{n} branch{}", if n == 1 { "" } else { "es" });
+                let on = self.from.as_deref().unwrap_or("the remote");
+                let what = match (remote, local) {
+                    (n, 0) => format!("{} on {on}", branches(n)),
+                    (0, l) => format!("{} only here", branches(l)),
+                    (n, l) => format!("{} on {on} and {} only here", branches(n), branches(l)),
+                };
+                let verb = if list.len() == 1 { "is" } else { "are" };
+                Some(format!(
+                    "{what} {verb} fully merged into {into}, as of the last fetch."
+                ))
+            }
             _ => None,
         };
         v_flex()

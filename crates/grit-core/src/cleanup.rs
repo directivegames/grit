@@ -1,6 +1,7 @@
-//! Clean up merged branches: finds a remote's branches that are fully merged
-//! into a branch such as `origin/main`, with when and where each was merged,
-//! and deletes the ones the user picks.
+//! Clean up merged branches: finds a remote's branches, and local branches
+//! that are not on it, that are fully merged into a branch such as
+//! `origin/main`, with when and where each was merged, and deletes the ones
+//! the user picks.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -26,8 +27,13 @@ pub struct Merged {
     pub date: String,
     /// `merge` is the branch's own tip: no merge commit.
     pub fast_forward: bool,
-    /// A local branch of the same name is merged too, and is not checked out
-    /// anywhere, so it can go with the remote one.
+    /// The branch is on the remote. When false it is a local branch with no
+    /// branch of its name on the remote, such as one whose remote branch was
+    /// deleted when it was merged.
+    pub remote: bool,
+    /// A local branch of this name is merged too, and is not checked out
+    /// anywhere, so it can go. For a remote branch, it goes with it if the
+    /// user asks; for a local-only one, this is always true.
     pub local: bool,
 }
 
@@ -69,10 +75,12 @@ pub fn default_target(repo: &Path, remotes: &[String], remote: &str) -> Result<O
 }
 
 /// The branches on `remote` whose commits are all in `into` (such as
-/// `origin/main`), newest merge first. Leaves out `into` itself, `remote`'s
-/// default branch, branches checked out in a work folder of this repo (or
-/// tracked by one), and branches at `into`'s own tip, which have nothing of
-/// their own.
+/// `origin/main`), and the local branches with no branch of their name on
+/// `remote` that are merged too, newest merge first. Leaves out `into`
+/// itself, `remote`'s default branch, branches checked out in a work folder
+/// of this repo (or tracked by one), branches at `into`'s own tip, which have
+/// nothing of their own, and local branches whose upstream is still there and
+/// not merged.
 pub fn merged(path: &Path, remote: &str, into: &str) -> Result<Cleanup> {
     let repo = gix::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let target = repo
@@ -111,33 +119,82 @@ pub fn merged(path: &Path, remote: &str, into: &str) -> Result<Cleanup> {
         .filter(|b| !checked_out.contains(&b.name))
         .map(|b| (b.name.as_str(), b.target))
         .collect();
+    // Local branches with no branch of their name on the remote, each with
+    // the tip of its upstream if that is still there.
+    // A local `main` stays when comparing against `origin/main`.
+    let into_name = into.split_once('/').map_or(into, |(_, name)| name);
+    let on_remote: HashSet<&str> = branches.branches.iter().map(|b| b.name.as_str()).collect();
+    let local_only: Vec<(&str, ObjectId, Option<ObjectId>)> = refs
+        .branches
+        .iter()
+        .filter(|b| {
+            !checked_out.contains(&b.name)
+                && !on_remote.contains(b.name.as_str())
+                && b.target != target
+                && b.name != into
+                && b.name != into_name
+        })
+        .filter_map(|b| {
+            let upstream = upstream_of(&repo, &b.name);
+            if upstream.as_ref().is_some_and(|u| keep.contains(u)) {
+                return None;
+            }
+            let upstream_tip = upstream.and_then(|u| {
+                repo.rev_parse_single(format!("refs/remotes/{u}").as_str())
+                    .ok()
+                    .map(|id| id.detach())
+            });
+            Some((b.name.as_str(), b.target, upstream_tip))
+        })
+        .collect();
+
     let mut wanted: HashSet<ObjectId> = candidates.iter().map(|b| b.target).collect();
     wanted.extend(
         candidates
             .iter()
             .filter_map(|b| locals.get(b.name.as_str()).copied()),
     );
+    for (_, tip, upstream) in &local_only {
+        wanted.insert(*tip);
+        wanted.extend(*upstream);
+    }
     let (line, brought_in) = merged_by(&repo, target, &wanted)?;
 
+    let found = |name: &str, tip: ObjectId, step: usize, remote: bool, local: bool| {
+        let merge = line[step];
+        let commit = repo.find_commit(merge)?;
+        let time = commit.time()?;
+        anyhow::Ok(Merged {
+            name: name.to_string(),
+            merge,
+            summary: commit.message()?.summary().to_string(),
+            time: time.seconds,
+            date: time.format_or_unix(gix::date::time::CustomFormat::new("%Y-%m-%d %H:%M")),
+            fast_forward: merge == tip,
+            remote,
+            local,
+        })
+    };
     let mut out = Vec::new();
     for branch in candidates {
         let Some(&step) = brought_in.get(&branch.target) else {
             continue;
         };
-        let merge = line[step];
-        let commit = repo.find_commit(merge)?;
-        let time = commit.time()?;
-        out.push(Merged {
-            name: branch.name.clone(),
-            merge,
-            summary: commit.message()?.summary().to_string(),
-            time: time.seconds,
-            date: time.format_or_unix(gix::date::time::CustomFormat::new("%Y-%m-%d %H:%M")),
-            fast_forward: merge == branch.target,
-            local: locals
-                .get(branch.name.as_str())
-                .is_some_and(|tip| brought_in.contains_key(tip)),
-        });
+        let local = locals
+            .get(branch.name.as_str())
+            .is_some_and(|tip| brought_in.contains_key(tip));
+        out.push(found(&branch.name, branch.target, step, true, local)?);
+    }
+    for (name, tip, upstream) in local_only {
+        let Some(&step) = brought_in.get(&tip) else {
+            continue;
+        };
+        // Its upstream still has commits that are not merged: it is still
+        // being worked on there.
+        if upstream.is_some_and(|u| !brought_in.contains_key(&u)) {
+            continue;
+        }
+        out.push(found(name, tip, step, false, true)?);
     }
     out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
     Ok(Cleanup { branches: out })
@@ -399,6 +456,86 @@ mod tests {
         let left = git(&origin, &["branch", "--format=%(refname:short)"]);
         assert_eq!(left.lines().collect::<Vec<_>>(), ["here", "main"]);
         assert!(git(&work, &["branch", "--list", "done"]).is_empty());
+    }
+
+    #[test]
+    fn merged_lists_local_branches_that_are_not_on_the_remote_and_delete_removes_them() {
+        let (_tmp, _origin, work) = setup();
+        // gone: pushed, merged, then deleted on the remote and pruned here.
+        git(&work, &["checkout", "-q", "-b", "gone"]);
+        commit(&work, "g.txt", "on gone");
+        git(&work, &["push", "-q", "-u", "origin", "gone"]);
+        // never-pushed: merged, never on the remote.
+        git(&work, &["checkout", "-q", "-b", "never-pushed", "main"]);
+        commit(&work, "n.txt", "on never-pushed");
+        // stale: merged here, but its branch on the remote has moved on.
+        git(&work, &["checkout", "-q", "-b", "stale", "main"]);
+        commit(&work, "s.txt", "on stale");
+        git(
+            &work,
+            &[
+                "push",
+                "-q",
+                "-u",
+                "origin",
+                "stale:refs/heads/stale-remote",
+            ],
+        );
+        // open: not merged.
+        git(&work, &["checkout", "-q", "-b", "open", "main"]);
+        commit(&work, "o.txt", "on open");
+        git(&work, &["checkout", "-q", "main"]);
+        for branch in ["gone", "never-pushed", "stale"] {
+            git(
+                &work,
+                &[
+                    "merge",
+                    "-q",
+                    "--no-ff",
+                    "-m",
+                    &format!("Merge {branch}"),
+                    branch,
+                ],
+            );
+        }
+        git(&work, &["push", "-q", "origin", "main"]);
+        git(&work, &["push", "-q", "origin", "--delete", "gone"]);
+        // stale-remote gets a commit main does not have.
+        git(&work, &["checkout", "-q", "-b", "more", "stale"]);
+        commit(&work, "s2.txt", "more on stale");
+        git(
+            &work,
+            &["push", "-q", "origin", "more:refs/heads/stale-remote"],
+        );
+        git(&work, &["checkout", "-q", "main"]);
+        git(&work, &["branch", "-q", "-D", "more"]);
+        git(
+            &work,
+            &["branch", "-q", "-u", "origin/stale-remote", "stale"],
+        );
+        // fresh: at main's tip, nothing of its own.
+        git(&work, &["branch", "fresh"]);
+        git(&work, &["fetch", "-q", "--prune"]);
+
+        let found = merged(&work, "origin", "origin/main").unwrap().branches;
+        let mut names: Vec<&str> = found.iter().map(|m| m.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["gone", "never-pushed"]);
+        assert!(found.iter().all(|m| !m.remote && m.local));
+        let gone = found.iter().find(|m| m.name == "gone").unwrap();
+        assert_eq!(gone.summary, "Merge gone");
+
+        delete(
+            &work,
+            "origin",
+            &[],
+            &["gone".into(), "never-pushed".into()],
+        )
+        .unwrap();
+        let left = git(&work, &["branch", "--format=%(refname:short)"]);
+        let mut left: Vec<&str> = left.lines().collect();
+        left.sort();
+        assert_eq!(left, ["fresh", "main", "open", "stale"]);
     }
 
     #[test]

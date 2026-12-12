@@ -1721,6 +1721,8 @@ impl RepoView {
             cx,
             move |remote, names, locals, finished, cx| {
                 let done = match (names.len(), locals.len()) {
+                    (0, 1) => format!("Deleted {}", locals[0]),
+                    (0, l) => format!("Deleted {l} local branches"),
                     (1, 0) => format!("Deleted {} from {remote}", names[0]),
                     (n, 0) => format!("Deleted {n} branches from {remote}"),
                     (n, l) => format!(
