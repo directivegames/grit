@@ -34,6 +34,7 @@ use grit_core::{remote, status, worktree};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
 use crate::zoom;
+use dg_ui::status_bar::StatusBar;
 use dg_ui::theme_button::{Section, ThemeButton, ThemeEvent};
 use dg_ui::update::UpdateStatus;
 
@@ -252,6 +253,7 @@ impl GritApp {
             ThemeButton::new(window, cx)
                 .tooltip(crate::shortcuts::tip("Theme", "Ctrl+Shift+T"))
                 .section(Section::new("Skins", skin::is_skin).folder(skin::folder))
+                .in_status_bar()
         });
         let tree = cx.new(|cx| TreeState::new(cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
@@ -1918,8 +1920,7 @@ impl GritApp {
                     .loading(self.rescanning)
                     .disabled(self.rescanning || self.library.entries.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
-            )
-            .child(self.themes.clone());
+            );
         let empty = if self.library.entries.is_empty() {
             Some("Drop a repo here, or a folder to add every repo inside it.")
         } else if self.pinned_tab && self.library.pinned.is_empty() {
@@ -2304,7 +2305,8 @@ impl Render for GritApp {
         let margins = skin::margins(cx);
         let theme = cx.theme();
         let status = self.status.clone();
-        let updater = self.updater.clone();
+        // A skin draws its own frame behind the status bar.
+        let framed = skin::is_active(cx);
         // grit's own title bar, in place of the system's: the app's name and
         // the folder open on the right. Drag it to move the window.
         let title = match &self.selected {
@@ -2400,23 +2402,10 @@ impl Render for GritApp {
             )
             .child(skin::frame_bar(
                 Part::StatusBar,
-                h_flex()
-                    .flex_none()
-                    .gap_3()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted_foreground)
-                            .children(status),
-                    )
-                    .child(updater),
+                StatusBar::new(self.updater.clone())
+                    .when(framed, |bar| bar.transparent())
+                    .child(div().min_w_0().truncate().children(status))
+                    .theme(self.themes.clone()),
                 cx,
             ))
             .children(over);

@@ -14,6 +14,6 @@ anyhow = "1.0.105"
 gix = "0.91.0"
 grit-core = { path = "crates/grit-core" }
 # Updates, packaging and the shared UI, from dg-app-kit.
-dg-dist = "0.3.0"
-dg-ui = "0.3.0"
-dg-update = "0.3.0"
+dg-dist = "0.4.0"
+dg-ui = "0.4.0"
+dg-update = "0.4.0"

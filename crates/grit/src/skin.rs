@@ -163,6 +163,11 @@ pub fn folder(name: &str, cx: &App) -> Option<PathBuf> {
     Some(skins.0.get(name)?.folder.clone())
 }
 
+/// Whether the theme in use is a skin, which draws its own frames.
+pub fn is_active(cx: &App) -> bool {
+    active(cx).is_some()
+}
+
 fn active(cx: &App) -> Option<Rc<Look>> {
     let skins = cx.try_global::<Skins>()?;
     skins.0.get(cx.theme().theme_name()).cloned()
