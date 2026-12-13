@@ -66,6 +66,11 @@ SolidCompression=yes
 CloseApplications=yes
 CloseApplicationsFilter={#Exe}
 RestartApplications=no
+; Inno Setup 6.7 turns on Windows' RedirectionGuard for Setup by default, and
+; a per-user Setup passes it on to the Grit it starts after an update. Grit's
+; terminals then cannot run programs reached through links the user made,
+; such as the ones WinGet puts on PATH.
+RedirectionGuard=no
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
