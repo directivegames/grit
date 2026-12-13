@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use grit_core::skin::{self as core, Fit, Label, Margins, Slot};
 
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 
 /// The panels a skin frames.
 #[derive(Clone, Copy, PartialEq, Eq)]

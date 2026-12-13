@@ -23,7 +23,7 @@ use grit_core::status::{FileState, Status};
 use crate::diff_view::{DiffView, FILE_ROW_HEIGHT, PreviewFile, selection_color, tint_header};
 use crate::file_menu::file_items;
 use crate::nav;
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 
 pub enum FilesEvent {
     /// Show the commits that changed this file.

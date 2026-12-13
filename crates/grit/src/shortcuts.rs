@@ -4,7 +4,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 
 /// Every shortcut, in groups, written with Ctrl. On macOS Ctrl becomes ⌘,
 /// except for the keys that stay on Ctrl there.

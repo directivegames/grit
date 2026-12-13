@@ -22,7 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 
 const FONT_SIZE: f32 = 13.;
 const LINE_HEIGHT: f32 = 18.;

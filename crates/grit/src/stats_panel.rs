@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use grit_core::stats::{self, History, Point, Range, Stats, Step};
 
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 
 /// How tall each graph is, how many authors are listed before "and N more",
 /// and how wide the column of numbers left of a graph is.

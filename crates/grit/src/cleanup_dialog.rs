@@ -23,7 +23,7 @@ use grit_core::refs::Refs;
 use crate::diff_view::selection_color;
 use crate::nav;
 use crate::prefs;
-use crate::zoom::{self, upx};
+use dg_ui::zoom::{self, upx};
 
 /// Rows shown before the list scrolls.
 const VISIBLE_ROWS: usize = 12;

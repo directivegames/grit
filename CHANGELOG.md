@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## Unreleased
+
+- Ctrl (Cmd) with plus, minus and zero sizes the UI the same way as in the other DG apps. When it is not 100%, the status bar shows the size; click it to put it back. Your size is carried over.
+
 ## 0.8.3 (2026-12-12)
 
 - **Clean up** also lists your local branches that are merged and not on the remote, tagged local only, such as ones whose remote branch was deleted when its pull request was merged. Ticked ones are deleted here.

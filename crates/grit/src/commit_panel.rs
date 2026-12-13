@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::nav;
 use crate::prefs;
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 use grit_core::diff::{self, ChangeKind, CommitDetails};
 use grit_core::preview;
 

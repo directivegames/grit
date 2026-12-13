@@ -26,7 +26,6 @@ mod skin;
 mod stats_panel;
 mod terminal_view;
 mod worktree_form;
-mod zoom;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -105,6 +104,13 @@ fn main() {
             dg_ui::theme::init(
                 settings_file.with_file_name(dg_ui::theme::FILE),
                 || legacy_theme(&settings_file),
+                cx,
+            );
+            // The UI size, kept by dg-ui; grit 0.8 kept it in settings.json.
+            let legacy_scale = prefs::get(cx).ui_scale;
+            dg_ui::zoom::init(
+                settings_file.with_file_name(dg_ui::zoom::FILE),
+                || Some(legacy_scale),
                 cx,
             );
             // grit draws its own title bar (see `app.rs`), so the system's

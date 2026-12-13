@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::diff_view::{tint_header, tree_selection};
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 use grit_core::ObjectId;
 use grit_core::branch;
 use grit_core::refs::{self, Refs};

@@ -31,7 +31,7 @@ use crate::diff_view::{
 };
 use crate::file_menu::{self, file_items};
 use crate::nav;
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 
 pub enum ChangesEvent {
     /// HEAD moved, so the commit list must reload.

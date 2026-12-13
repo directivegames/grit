@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 use grit_core::graph::{GraphRow, Half};
 
 /// Width of one lane.

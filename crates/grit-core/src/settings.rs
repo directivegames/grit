@@ -40,7 +40,8 @@ impl LegacyTheme {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// 1.0 is the normal size.
+    /// The UI size grit 0.8 kept here; 1.0 is the normal size. dg-ui keeps
+    /// it in `zoom.json` now, and reads this once to carry it over.
     pub ui_scale: f32,
     /// Panel sizes in pixels, by panel name, as the user dragged them.
     pub panels: BTreeMap<String, f32>,

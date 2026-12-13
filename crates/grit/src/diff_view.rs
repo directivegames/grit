@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use crate::nav;
 use crate::prefs;
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 use grit_core::diff::{FileDiff, LineKind};
 use grit_core::inline_svg;
 use grit_core::patch::PartAction;

@@ -19,10 +19,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::zoom::upx;
+use dg_ui::zoom::upx;
 use grit_core::library::{Added, Entry, Library};
 use grit_core::repo::{self, Worktree};
-use grit_core::settings::{self, SCALE_STEP, Settings};
+use grit_core::settings::{self, Settings};
 
 use crate::ci::Ci;
 use crate::confirm::{Question, confirm};
@@ -33,7 +33,6 @@ use grit_core::submodule::{self, Submodule};
 use grit_core::{remote, status, worktree};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
-use crate::zoom;
 use dg_ui::status_bar::StatusBar;
 use dg_ui::theme_button::{Section, ThemeButton, ThemeEvent};
 use dg_ui::update::UpdateStatus;
@@ -241,7 +240,6 @@ impl GritApp {
             Err(err) => (Library::default(), Some(format!("{err:#}").into())),
         };
         let settings = prefs::get(cx).clone();
-        zoom::set_scale(settings.ui_scale, cx);
         let skin_problems = skin::load(&library_file, cx);
         let status = if skin_problems.is_empty() {
             status
@@ -1078,27 +1076,13 @@ impl GritApp {
                 cx.stop_propagation();
                 view.update(cx, |view, cx| view.show_page(page, window, cx));
             }
-            return;
         }
-        let scale = prefs::get(cx).ui_scale;
-        let next = match key.as_str() {
-            "=" | "+" => scale + SCALE_STEP,
-            "-" => scale - SCALE_STEP,
-            "0" => 1.0,
-            _ => return,
-        };
-        cx.stop_propagation();
-        zoom::set_scale(next, cx);
-        let next = zoom::scale();
-        if next != scale {
-            self.status = Some(format!("Zoom {:.0}%", next * 100.).into());
-            self.save_settings(cx, |s| s.ui_scale = next);
-        }
-        cx.notify();
+        // Ctrl with plus, minus and zero size the UI: dg-ui's zoom handles
+        // them before this sees them.
     }
 
     /// Ctrl+Shift with a letter. Returns whether `key` is one of these;
-    /// Ctrl+Shift with = is still zoom.
+    /// Ctrl+Shift with = is zoom, which dg-ui handles.
     fn on_shift_key(
         &mut self,
         key: &str,
