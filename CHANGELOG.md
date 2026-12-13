@@ -3,6 +3,12 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.8.5 (2026-12-13)
+
+- Programs on PATH through a link, such as the ones WinGet installs (fnm and others), run again in the terminal on Windows. After an update, Grit's terminals could not start them and showed "untrusted mount point".
+- Enter and Tab work in the terminal on macOS.
+- Git finds git-lfs and other Homebrew tools when Grit is opened from the Finder.
+
 ## 0.8.4 (2026-12-13)
 
 - Ctrl (Cmd) with plus, minus and zero sizes the UI the same way as in the other DG apps. When it is not 100%, the status bar shows the size; click it to put it back. Your size is carried over.
