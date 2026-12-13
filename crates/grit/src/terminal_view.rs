@@ -207,10 +207,7 @@ impl TerminalView {
         // Typed text arrives through the input handler, input methods included.
         // Leave those keys alone: on Windows a key whose event is stopped never
         // becomes a character, so the shell would get nothing.
-        let m = &keys.modifiers;
-        let is_text =
-            keys.key_char.is_some() && !m.control && !m.platform && !(m.alt && cfg!(windows));
-        if is_text && !self.exited {
+        if is_typed_text(keys) && !self.exited {
             return;
         }
         cx.stop_propagation();
@@ -633,6 +630,19 @@ fn shell() -> Option<tty::Shell> {
     }
 }
 
+/// Whether a key types text, which then comes through the input handler.
+/// Enter and Tab carry `\n` and `\t` on macOS, but macOS hands them to the
+/// input handler as commands, not text, so they are keys to send here.
+fn is_typed_text(keys: &Keystroke) -> bool {
+    let m = &keys.modifiers;
+    keys.key_char
+        .as_ref()
+        .is_some_and(|text| !text.chars().any(char::is_control))
+        && !m.control
+        && !m.platform
+        && !(m.alt && cfg!(windows))
+}
+
 fn window_size(cols: u16, lines: u16) -> WindowSize {
     WindowSize {
         num_lines: lines,
@@ -817,11 +827,24 @@ fn default_rgb(index: usize, dark: bool) -> Rgb {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_rgb, key_bytes};
+    use super::{default_rgb, is_typed_text, key_bytes};
     use gpui_kit::Keystroke;
 
     fn key(text: &'static str) -> Keystroke {
         Keystroke::parse(text).unwrap()
+    }
+
+    #[test]
+    fn enter_and_tab_are_keys_even_when_they_carry_a_character() {
+        let with_char = |text: &'static str, ch: &str| Keystroke {
+            key_char: Some(ch.into()),
+            ..key(text)
+        };
+        assert!(!is_typed_text(&with_char("enter", "\n")));
+        assert!(!is_typed_text(&with_char("tab", "\t")));
+        assert!(is_typed_text(&with_char("space", " ")));
+        assert!(is_typed_text(&with_char("a", "a")));
+        assert!(!is_typed_text(&with_char("ctrl-c", "c")));
     }
 
     #[test]
