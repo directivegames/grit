@@ -3,7 +3,7 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
-## Unreleased
+## 0.8.4 (2026-12-13)
 
 - Ctrl (Cmd) with plus, minus and zero sizes the UI the same way as in the other DG apps. When it is not 100%, the status bar shows the size; click it to put it back. Your size is carried over.
 
