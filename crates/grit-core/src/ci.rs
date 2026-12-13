@@ -356,6 +356,7 @@ fn gh_token(host: &str) -> Option<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    crate::shell_path::apply(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;

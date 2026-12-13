@@ -20,6 +20,7 @@ pub mod repo;
 pub mod scan;
 pub mod search;
 pub mod settings;
+pub mod shell_path;
 pub mod skin;
 pub mod stash;
 pub mod stats;

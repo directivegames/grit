@@ -540,6 +540,9 @@ pub(crate) fn command(repo: &Path, args: &[&str]) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Git runs filters and helpers such as git-lfs, which a macOS app
+    // started from the Finder would not find on its own PATH.
+    crate::shell_path::apply(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
