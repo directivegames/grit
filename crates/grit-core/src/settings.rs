@@ -56,7 +56,8 @@ pub struct Settings {
     pub hide_sidebar: bool,
     /// The work folder open last, so the next start opens it again.
     pub last_open: Option<PathBuf>,
-    /// Where the window was, so the next start opens it there.
+    /// Where the window was in grit 0.8. Read once, to carry it over to
+    /// dg-ui's `window.json`, which keeps it since.
     pub window: Option<WindowPlace>,
     /// The commit list's branch filter, by work folder. A folder that is
     /// not here shows every branch.

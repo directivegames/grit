@@ -8,7 +8,7 @@ use anyhow::Result;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::*;
 use grit_core::repo::Scope;
-use grit_core::settings::{Settings, WindowPlace};
+use grit_core::settings::Settings;
 
 struct Store {
     settings: Settings,
@@ -75,51 +75,20 @@ pub fn remember(
     }
 }
 
-/// Where the window opens: where it was when grit last closed, or in the
-/// middle of the main screen. A place on a screen that is gone moves back
-/// to the middle of the main screen.
-pub fn window_bounds(cx: &App) -> WindowBounds {
-    let saved = get(cx).window.filter(|place| {
-        [place.x, place.y, place.width, place.height]
-            .iter()
-            .all(|n| n.is_finite())
-    });
-    let Some(place) = saved else {
-        return WindowBounds::Windowed(Bounds::centered(None, size(px(1400.), px(900.)), cx));
-    };
-    let mut bounds = Bounds::new(
-        point(px(place.x), px(place.y)),
-        size(px(place.width.max(480.)), px(place.height.max(320.))),
-    );
-    if !cx
-        .displays()
-        .iter()
-        .any(|display| display.bounds().intersects(&bounds))
-    {
-        bounds = Bounds::centered(None, bounds.size, cx);
-    }
-    if place.maximized {
-        WindowBounds::Maximized(bounds)
-    } else {
-        WindowBounds::Windowed(bounds)
-    }
+/// The file dg-ui keeps the window's place in, next to the settings.
+pub fn window_file(cx: &App) -> PathBuf {
+    cx.global::<Store>()
+        .file
+        .with_file_name(dg_ui::window::FILE)
 }
 
-/// Where the window is now, for [`window_bounds`] to open it there again.
-/// `None` while it is minimized, which has no place worth keeping.
-pub fn window_place(window: &Window) -> Option<WindowPlace> {
-    if window.viewport_size().width <= px(0.) {
-        return None;
-    }
-    let (bounds, maximized) = match window.window_bounds() {
-        WindowBounds::Windowed(bounds) => (bounds, false),
-        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
-    };
-    Some(WindowPlace {
-        x: f32::from(bounds.origin.x),
-        y: f32::from(bounds.origin.y),
-        width: f32::from(bounds.size.width),
-        height: f32::from(bounds.size.height),
-        maximized,
+/// The window's place grit 0.8 kept in `settings.json`, to carry it over.
+pub fn legacy_window(cx: &App) -> Option<dg_ui::window::Place> {
+    get(cx).window.map(|p| dg_ui::window::Place {
+        x: p.x,
+        y: p.y,
+        width: p.width,
+        height: p.height,
+        maximized: p.maximized,
     })
 }

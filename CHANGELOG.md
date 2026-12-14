@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## Unreleased
+
+- The window's place and size are kept the same way as in the other DG apps, also when Grit quits right after the window moved. Yours is carried over.
+
 ## 0.8.5 (2026-12-13)
 
 - Programs on PATH through a link, such as the ones WinGet installs (fnm and others), run again in the terminal on Windows. After an update, Grit's terminals could not start them and showed "untrusted mount point".

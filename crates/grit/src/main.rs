@@ -113,10 +113,19 @@ fn main() {
                 || Some(legacy_scale),
                 cx,
             );
+            // Where the window was, kept by dg-ui; grit 0.8 kept it in
+            // settings.json.
+            let legacy_window = prefs::legacy_window(cx);
+            let bounds = dg_ui::window::bounds(
+                &prefs::window_file(cx),
+                size(px(1400.), px(900.)),
+                || legacy_window,
+                cx,
+            );
             // grit draws its own title bar (see `app.rs`), so the system's
             // takes no room. The title still names the window in the taskbar.
             let options = WindowOptions {
-                window_bounds: Some(prefs::window_bounds(cx)),
+                window_bounds: Some(bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Grit".into()),
                     ..TitleBar::title_bar_options()

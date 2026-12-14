@@ -146,7 +146,6 @@ pub struct GritApp {
     focus_before_list: Option<FocusHandle>,
     /// When the repo list started sliding in or out, while it is moving.
     sidebar_slide: Option<Instant>,
-    _save_place: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -257,6 +256,8 @@ impl GritApp {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repos"));
         let updater = cx.new(|cx| UpdateStatus::new(&crate::SPEC, "Grit", cx));
         let ci = crate::ci::store(cx);
+        // Where the window is, kept for the next start.
+        dg_ui::window::keep(prefs::window_file(cx), window, cx);
         let subscriptions = vec![
             cx.observe(&ci, |_, _, cx| cx.notify()),
             cx.subscribe(&themes, |this, _, event: &ThemeEvent, cx| match event {
@@ -274,21 +275,6 @@ impl GritApp {
                     this.check_changes(cx);
                     this.scan_if_due(cx);
                 }
-            }),
-            // Keep where the window is once it stops moving, not at every step of a drag.
-            cx.observe_window_bounds(window, |this, window, cx| {
-                let Some(place) = prefs::window_place(window) else {
-                    return;
-                };
-                this._save_place = Some(cx.spawn(async move |_, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(500))
-                        .await;
-                    cx.update(|cx| {
-                        // A failed save only loses the place; the next move tries again.
-                        let _ = prefs::update(cx, |s| s.window = Some(place));
-                    });
-                }));
             }),
             cx.observe(&tree, |this, tree, cx| this.on_tree_changed(&tree, cx)),
             cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
@@ -340,7 +326,6 @@ impl GritApp {
             open_after_load: None,
             restore: settings.last_open.clone(),
             themes,
-            _save_place: None,
             _subscriptions: subscriptions,
         };
         window.focus(&this.focus, cx);
