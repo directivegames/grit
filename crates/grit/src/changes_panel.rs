@@ -16,6 +16,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -31,7 +32,14 @@ use crate::diff_view::{
 };
 use crate::file_menu::{self, file_items};
 use crate::nav;
+use crate::prefs;
 use dg_ui::zoom::upx;
+
+/// The setting that keeps how the unstaged and staged lists share the height.
+const UNSTAGED_SHARE: &str = "unstaged_share";
+
+/// The least height of each list: its header and a row or so.
+const LIST_MIN_HEIGHT: Pixels = px(60.);
 
 pub enum ChangesEvent {
     /// HEAD moved, so the commit list must reload.
@@ -948,8 +956,7 @@ impl ChangesPanel {
             .track_scroll(&self.staged_scroll),
         };
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .child(
                 tint_header(h_flex(), focused, &theme)
                     .flex_none()
@@ -1245,17 +1252,34 @@ impl Render for ChangesPanel {
                 .child("Reading status…")
                 .into_any_element();
         }
+        let share = prefs::panel_share(UNSTAGED_SHARE, cx);
+        // Relative heights rather than `size`, which is in pixels: the lists
+        // share whatever height the commit box leaves.
+        let lists = v_resizable("changes-lists")
+            .on_resize(prefs::remember_share(UNSTAGED_SHARE))
+            .child(
+                resizable_panel()
+                    .h(relative(share))
+                    .size_range(LIST_MIN_HEIGHT..Pixels::MAX)
+                    .child(self.render_section(Side::Unstaged, focused, cx)),
+            )
+            .child(
+                resizable_panel()
+                    .h(relative(1. - share))
+                    .size_range(LIST_MIN_HEIGHT..Pixels::MAX)
+                    .child(self.render_section(Side::Staged, focused, cx)),
+            );
         v_flex()
             .size_full()
             .on_key_down(cx.listener(Self::on_key_down))
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .track_focus(&self.list_focus)
                     .on_key_down(cx.listener(Self::on_list_key_down))
-                    .child(self.render_section(Side::Unstaged, focused, cx))
-                    .child(self.render_section(Side::Staged, focused, cx)),
+                    .child(lists),
             )
             .child(self.render_commit_box(cx))
             .into_any_element()

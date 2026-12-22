@@ -75,6 +75,27 @@ pub fn remember(
     }
 }
 
+/// The share of a split its first panel takes: as last dragged, else half.
+pub fn panel_share(key: &str, cx: &App) -> f32 {
+    cx.try_global::<Store>()
+        .map_or(0.5, |store| store.settings.panel_share(key))
+}
+
+/// Saves how a group of two panels is split when a drag ends, as a share, so
+/// the split fits a panel of any height.
+pub fn remember_share(
+    key: &'static str,
+) -> impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static {
+    move |state, _, cx| {
+        let sizes = state.read(cx).sizes().clone();
+        let [first, second] = sizes[..] else { return };
+        // A failed save only loses the split; the next drag tries again.
+        let _ = update(cx, |settings| {
+            settings.set_panel_share(key, f32::from(first), f32::from(second));
+        });
+    }
+}
+
 /// The file dg-ui keeps the window's place in, next to the settings.
 pub fn window_file(cx: &App) -> PathBuf {
     cx.global::<Store>()

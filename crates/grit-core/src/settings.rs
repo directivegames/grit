@@ -43,7 +43,8 @@ pub struct Settings {
     /// The UI size grit 0.8 kept here; 1.0 is the normal size. dg-ui keeps
     /// it in `zoom.json` now, and reads this once to carry it over.
     pub ui_scale: f32,
-    /// Panel sizes in pixels, by panel name, as the user dragged them.
+    /// Panel sizes in pixels, by panel name, as the user dragged them. A split
+    /// that keeps its proportions has a share from 0 to 1 instead.
     pub panels: BTreeMap<String, f32>,
     /// Whether a file kind (`markdown`, `html`, `image`) opens on Preview rather than Diff, as last picked.
     pub preview: BTreeMap<String, bool>,
@@ -92,6 +93,24 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The share of a split its first panel takes: as last dragged, else half.
+    pub fn panel_share(&self, key: &str) -> f32 {
+        self.panels
+            .get(key)
+            .copied()
+            .filter(|share| *share > 0. && *share < 1.)
+            .unwrap_or(0.5)
+    }
+
+    /// Keeps the share the first of two panels takes, from their sizes.
+    /// Sizes that give no real share, as before the first layout, are not kept.
+    pub fn set_panel_share(&mut self, key: &str, first: f32, second: f32) {
+        let share = first / (first + second);
+        if share > 0. && share < 1. {
+            self.panels.insert(key.into(), share);
+        }
+    }
+
     /// Which commits the commit list of the work folder at `path` shows.
     pub fn commit_scope(&self, path: &Path) -> Scope {
         self.commit_scopes
@@ -280,6 +299,23 @@ mod tests {
         assert!(!settings.submodule_shown(&inner));
         // A folder whose name only starts the same stays.
         assert!(settings.submodule_shown(&other));
+    }
+
+    #[test]
+    fn a_split_keeps_its_share_and_starts_in_half() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.panel_share("unstaged_share"), 0.5);
+        settings.set_panel_share("unstaged_share", 300., 100.);
+        assert_eq!(settings.panel_share("unstaged_share"), 0.75);
+        for (first, second) in [(0., 0.), (0., 100.), (100., 0.), (f32::NAN, 1.)] {
+            settings.set_panel_share("unstaged_share", first, second);
+            assert_eq!(settings.panel_share("unstaged_share"), 0.75);
+        }
+        // A hand-edited file may hold anything.
+        for bad in [-1., 0., 1., 300., f32::NAN] {
+            settings.panels.insert("unstaged_share".into(), bad);
+            assert_eq!(settings.panel_share("unstaged_share"), 0.5);
+        }
     }
 
     #[test]
