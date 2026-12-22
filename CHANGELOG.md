@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.8.7 (2026-12-22)
+
+- In Local changes, drag the line between the Unstaged and Staged lists to give one more room. Grit remembers the split, and both lists grow and shrink with the window.
+
 ## 0.8.6 (2026-12-13)
 
 - The window's place and size are kept the same way as in the other DG apps, also when Grit quits right after the window moved. Yours is carried over.
