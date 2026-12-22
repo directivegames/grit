@@ -84,6 +84,7 @@ fn ignored(repo: &Path, entries: &[FolderEntry]) -> Result<Vec<bool>> {
         }
         input.push(0);
     }
+    let _slot = crate::limit::slot();
     let mut child = crate::status::command(
         repo,
         &[

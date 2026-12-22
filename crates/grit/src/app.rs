@@ -30,7 +30,7 @@ use crate::diff_view::tree_selection;
 use crate::prefs;
 use crate::skin::{self, Part};
 use grit_core::submodule::{self, Submodule};
-use grit_core::{remote, status, worktree};
+use grit_core::{limit, remote, status, worktree};
 
 use crate::repo_view::{Page, RemoteOp, RepoView, RepoViewEvent};
 use dg_ui::status_bar::StatusBar;
@@ -118,7 +118,10 @@ pub struct GritApp {
     /// Commits to push and to pull on each work folder's checked-out
     /// branch, shown after its name. Folders with neither are left out.
     counts: Rc<HashMap<PathBuf, (u32, u32)>>,
-    _check_changes: Option<Task<()>>,
+    /// The round of [`Self::check_changes`] that runs now.
+    checking_changes: Option<Task<()>>,
+    /// Another round was asked for since the running one began.
+    check_changes_again: bool,
     /// The CI status of every work folder; see [`crate::ci`].
     ci: Entity<Ci>,
     /// When grit last read every folder's CI status, and how many folders
@@ -317,7 +320,8 @@ impl GritApp {
             focus: cx.focus_handle(),
             changed: Rc::default(),
             counts: Rc::default(),
-            _check_changes: None,
+            checking_changes: None,
+            check_changes_again: false,
             ci,
             ci_checked: None,
             fetch_tries: HashMap::new(),
@@ -617,14 +621,20 @@ impl GritApp {
     }
 
     /// Reads every work folder's local changes and commits to push and
-    /// pull, off the UI thread, to mark them in the list.
+    /// pull, off the UI thread, to mark them in the list. One round runs at
+    /// a time; however often it is asked for meanwhile, one more follows.
     fn check_changes(&mut self, cx: &mut Context<Self>) {
         let folders = self.work_folders();
         self.check_ci(folders.clone(), cx);
+        if self.checking_changes.is_some() {
+            self.check_changes_again = true;
+            return;
+        }
         let task = cx.background_spawn(async move { status::marks(&folders) });
-        self._check_changes = Some(cx.spawn(async move |this, cx| {
+        self.checking_changes = Some(cx.spawn(async move |this, cx| {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.checking_changes = None;
                 this.changed = Rc::new(
                     found
                         .iter()
@@ -640,6 +650,9 @@ impl GritApp {
                         .collect(),
                 );
                 cx.notify();
+                if std::mem::take(&mut this.check_changes_again) {
+                    this.check_changes(cx);
+                }
             });
         }));
     }
@@ -2461,12 +2474,12 @@ pub fn sync_counts(ahead: u32, behind: u32, theme: &Theme) -> Option<Div> {
     )
 }
 
-/// Fetches every repo in `repos` in the background, four at a time.
+/// Fetches every repo in `repos` in the background, a few at a time.
 fn fetch_all(repos: &[PathBuf]) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..repos.len().min(4) {
+        for _ in 0..repos.len().min(limit::FETCHES) {
             scope.spawn(|| {
                 while let Some(repo) = repos.get(next.fetch_add(1, Ordering::Relaxed)) {
                     // Quiet on purpose; see `GritApp::fetch_due`.

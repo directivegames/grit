@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::status::{self, git, git_with_env};
+use crate::status::{self, git, git_unlimited, git_with_env};
 
 /// Which git command stopped part way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,7 +353,7 @@ pub fn merge_tool(repo: &Path) -> Option<String> {
 /// `git mergetool --no-prompt <path>`: opens the merge tool and waits for it
 /// to close. Git stages the file when the tool says it is resolved.
 pub fn run_merge_tool(repo: &Path, path: &str) -> Result<()> {
-    git(repo, &["mergetool", "--no-prompt", "--", path], None)
+    git_unlimited(repo, &["mergetool", "--no-prompt", "--", path], None, &[])
         .map(drop)
         .with_context(|| format!("the merge tool did not resolve {path}"))
 }

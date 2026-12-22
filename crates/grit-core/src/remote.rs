@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, bail};
 
+use crate::limit;
 use crate::status::{git, git_with_env};
 
 /// `git fetch --all`: every remote's branches and tags.
@@ -18,17 +19,19 @@ pub fn fetch(repo: &Path) -> Result<()> {
 /// asks for a password, since nobody asked for it. A remote that needs one
 /// fails quietly until the user fetches it themselves.
 pub fn fetch_in_background(repo: &Path) -> Result<()> {
-    git_with_env(
-        repo,
-        &["-c", "credential.interactive=false", "fetch", "--all"],
-        None,
-        &[
-            // Git Credential Manager: no sign-in window.
-            ("GCM_INTERACTIVE", "never"),
-            // OpenSSH: no passphrase window.
-            ("SSH_ASKPASS_REQUIRE", "never"),
-        ],
-    )
+    limit::background(|| {
+        git_with_env(
+            repo,
+            &["-c", "credential.interactive=false", "fetch", "--all"],
+            None,
+            &[
+                // Git Credential Manager: no sign-in window.
+                ("GCM_INTERACTIVE", "never"),
+                // OpenSSH: no passphrase window.
+                ("SSH_ASKPASS_REQUIRE", "never"),
+            ],
+        )
+    })
     .map(drop)
 }
 

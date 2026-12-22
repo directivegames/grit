@@ -370,15 +370,17 @@ fn gh_token(host: &str) -> Option<String> {
 
 fn credential_token(host: &str, repo: &Path) -> Option<String> {
     let input = format!("protocol=https\nhost={host}\n\n");
-    let out = git_with_env(
-        repo,
-        &["-c", "credential.interactive=false", "credential", "fill"],
-        Some(input.as_bytes()),
-        &[
-            ("GCM_INTERACTIVE", "never"),
-            ("SSH_ASKPASS_REQUIRE", "never"),
-        ],
-    )
+    let out = crate::limit::background(|| {
+        git_with_env(
+            repo,
+            &["-c", "credential.interactive=false", "credential", "fill"],
+            Some(input.as_bytes()),
+            &[
+                ("GCM_INTERACTIVE", "never"),
+                ("SSH_ASKPASS_REQUIRE", "never"),
+            ],
+        )
+    })
     .ok()?;
     password_of(&String::from_utf8_lossy(&out))
 }

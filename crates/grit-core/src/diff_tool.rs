@@ -91,6 +91,8 @@ pub fn open(repo: &Path, versions: &Versions) -> Result<()> {
         &before,
         &after,
     ];
+    // No slot of the limit on git processes: git waits for the user to
+    // close the tool.
     let out = command(repo, &args)
         .output()
         .context("cannot run git; is it installed and on PATH?")?;

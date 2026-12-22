@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::diff::{DiffLine, FileDiff, LineKind, diff_bytes};
+use crate::limit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileState {
@@ -159,12 +160,12 @@ pub fn marks(repos: &[std::path::PathBuf]) -> Vec<(std::path::PathBuf, Mark)> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
     let found = Mutex::new(Vec::new());
-    let workers = repos.len().clamp(1, 4);
+    let workers = repos.len().clamp(1, limit::BACKGROUND);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(repo) = repos.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Ok(mark) = mark(repo) {
+                    if let Ok(mark) = limit::background(|| mark(repo)) {
                         found.lock().unwrap().push((repo.clone(), mark));
                     }
                 }
@@ -498,6 +499,18 @@ pub fn git_with_env(
     stdin: Option<&[u8]>,
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>> {
+    let _slot = limit::slot();
+    git_unlimited(repo, args, stdin, env)
+}
+
+/// [`git_with_env`] outside the limit on git processes, for git that waits
+/// for the user to close a program: it would keep its slot all that time.
+pub(crate) fn git_unlimited(
+    repo: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    env: &[(&str, &str)],
+) -> Result<Vec<u8>> {
     let mut command = command(repo, args);
     command.envs(env.iter().copied()).stdin(if stdin.is_some() {
         Stdio::piped()
@@ -525,7 +538,8 @@ pub fn git_with_env(
 }
 
 /// `git -C <repo> <args>` with grit's environment, its output piped, for a
-/// caller that reads the output as it comes or stops git part way.
+/// caller that reads the output as it comes or stops git part way. The caller
+/// takes a [`limit::slot`] for as long as git runs.
 pub(crate) fn command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command

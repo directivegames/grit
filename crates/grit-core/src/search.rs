@@ -122,6 +122,7 @@ pub fn pickaxe(
         return Ok(()); // No commits yet.
     }
     let pick = format!("-S{text}");
+    let _slot = crate::limit::slot();
     let mut child = status::command(
         path,
         &[
