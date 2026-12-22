@@ -3,6 +3,10 @@
 Each release's notes come from its section here (`## <version> (<date>)`).
 The release workflow fails if the section is missing.
 
+## 0.8.8 (2026-12-22)
+
+- With many repos in the list, Grit no longer starts dozens of git processes at the same time, such as when you switch back to its window. At most 8 run at once, and at most 4 of those are for what Grit does by itself; what you ask for goes first.
+
 ## 0.8.7 (2026-12-22)
 
 - In Local changes, drag the line between the Unstaged and Staged lists to give one more room. Grit remembers the split, and both lists grow and shrink with the window.
